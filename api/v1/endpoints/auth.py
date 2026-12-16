@@ -71,8 +71,12 @@ class AuthSettingsRequest(BaseModel):
 
 def _cookie_params(request: Request) -> dict:
     """Build cookie params including Secure based on request."""
+    # TLS may terminate at the hosting platform. Force Secure independently
+    # of forwarded-header trust and client IP rate limiting.
     secure = False
-    if os.getenv("TRUST_X_FORWARDED_FOR", "false").lower() == "true":
+    if os.getenv("ADMIN_COOKIE_SECURE", "false").strip().lower() == "true":
+        secure = True
+    elif os.getenv("TRUST_X_FORWARDED_FOR", "false").lower() == "true":
         proto = request.headers.get("X-Forwarded-Proto", "").lower()
         secure = proto == "https"
     else:
