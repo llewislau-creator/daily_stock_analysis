@@ -272,6 +272,8 @@ class YfinanceFetcher(BaseFetcher):
             if df.empty:
                 raise DataFetchError(f"Yahoo Finance 未查询到 {stock_code} 的数据")
 
+            # Explicit provenance: this download uses auto_adjust=True.
+            df.attrs["price_adjustment"] = "forward"
             return df
 
         except Exception as e:
