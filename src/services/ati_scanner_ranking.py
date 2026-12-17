@@ -25,7 +25,7 @@ def rank_stock(stock, benchmarks, regime):
         if rs is None or not all(number(x) for x in rs.values()):
             raise ValueError("Relative strength unavailable")
         if (regime["version"] != "1" or regime["regime"] != "UNVERIFIED" or regime["signal_eligible"] is not False
-            or regime["latest_date"] != stock["latest_date"] or not number(regime["score"])
+            or regime.get("latest_date") != stock["latest_date"] or not number(regime["score"])
             or not 0 <= regime["score"] <= 100 or regime["research_regime"] not in
             ("STRONG_BULL","BULL","NEUTRAL","BEAR","HIGH_RISK") or regime.get("missing_benchmarks")):
             raise ValueError("Market regime unavailable")
