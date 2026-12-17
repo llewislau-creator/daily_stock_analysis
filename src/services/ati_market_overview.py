@@ -1,13 +1,59 @@
 """Market overview metrics, not a trading signal."""
-from math import fsum
+from math import fsum, isfinite
+from datetime import datetime, date, timezone
 from src.services.ati_data_quality import assess_daily_history
 
 BENCHMARKS = {"SPY":"SPY", "QQQ":"QQQ", "IWM":"IWM", "VIX":"^VIX"}
 
+def assess_vix(rows, adjustment, synthesized, *, now=None):
+    """Validate VIX prices on the equity-session comparison grid only."""
+    import exchange_calendars as xc
+    import pandas as pd
+    now = now or datetime.now(timezone.utc)
+    cal = xc.get_calendar("XNYS")
+    aligned, excluded = [], []
+    invalid = 0
+    dates = []
+    for row in rows:
+        try:
+            d = date.fromisoformat(row["date"])
+            if d.isoformat() != row["date"]:
+                raise ValueError("date")
+            dates.append(d)
+            o,h,l,c = [row[k] for k in ("open","high","low","close")]
+            if not all(isinstance(v,(int,float)) and not isinstance(v,bool) and isfinite(v) and v>0 for v in (o,h,l,c)) or h<max(o,l,c) or l>min(o,c):
+                raise ValueError("OHLC")
+            if cal.is_session(pd.Timestamp(d)):
+                aligned.append(row)
+            elif d.weekday()<5 and d < pd.Timestamp(now).tz_convert("America/New_York").date():
+                excluded.append(row["date"])
+            else:
+                raise ValueError("unexpected date")
+        except (ValueError,TypeError,KeyError,OverflowError):
+            invalid += 1
+    # The shared checker accepts an explicit price-only profile; no volume is imputed.
+    quality = assess_daily_history(aligned, adjustment, synthesized, now=now, price_only=True)
+    quality["checks"]["ohlcv"] = "fail" if invalid or synthesized is not False else quality["checks"]["ohlcv"]
+    if len(set(dates)) != len(dates):
+        quality["checks"]["duplicates"] = "fail"
+    if dates != sorted(dates):
+        quality["checks"]["ordering"] = "fail"
+    quality["invalid_rows"] = invalid + quality["invalid_rows"]
+    quality["raw_rows"] = len(rows)
+    quality["excluded_non_equity_sessions"] = excluded
+    quality["volume_applicable"] = False
+    quality["calendar"] = "XNYS comparison grid (not Cboe publication calendar)"
+    quality["limitations"].append("VIX metrics exclude non-XNYS sessions; Cboe publication calendar is not independently verified. Volume is not applicable.")
+    quality["status"] = "fail" if "fail" in quality["checks"].values() else "unverified"
+    quality["signal_eligible"] = False
+    return aligned, quality
+
 def summarize_market(symbol, result, *, now=None):
     rows = result.get("data", [])
-    quality = assess_daily_history(rows, result.get("price_adjustment"),
-                                   result.get("ohlc_synthesized"), now=now)
+    if symbol == "VIX":
+        rows, quality = assess_vix(rows, result.get("price_adjustment"), result.get("ohlc_synthesized"), now=now)
+    else:
+        quality = assess_daily_history(rows, result.get("price_adjustment"), result.get("ohlc_synthesized"), now=now)
     checks = quality["checks"]
     required = ("ohlcv", "duplicates", "ordering", "exchange_calendar",
                 "freshness", "missing_sessions", "adjustment_basis")
