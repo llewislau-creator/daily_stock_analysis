@@ -584,13 +584,46 @@ def get_ati_timeframes(
         raise HTTPException(status_code=503, detail="Timeframe history unavailable")
 
 
+# Short-lived process-local research snapshots; never store credentials.
+from threading import Lock as _AtiLock
+from time import monotonic as _ati_clock
+_ati_market_cache = {}
+_ati_market_lock = _AtiLock()
+_ATI_MARKET_TTL = 300
+
+@router.get("/market-regime/current", summary="ATI regime from recent benchmark snapshots")
+def get_ati_market_regime():
+    from src.services.ati_market_overview import BENCHMARKS
+    from src.services.ati_market_regime import classify_market
+    from datetime import datetime, timezone
+    import exchange_calendars as xc
+    import pandas as pd
+    now = datetime.now(timezone.utc)
+    cal = xc.get_calendar("XNYS")
+    end = pd.Timestamp(now).tz_convert("America/New_York").date()
+    sessions = cal.sessions_in_range(pd.Timestamp(end)-pd.Timedelta(days=14), pd.Timestamp(end))
+    completed = [d for d in sessions if cal.session_close(d) <= pd.Timestamp(now)]
+    latest = completed[-1].strftime("%Y-%m-%d") if completed else None
+    with _ati_market_lock:
+        snapshots = {k:v for k,(stamp,v) in _ati_market_cache.items()
+                     if _ati_clock()-stamp <= _ATI_MARKET_TTL and latest is not None
+                     and v.get("latest_date")==latest}
+    result = classify_market(snapshots)
+    result["missing_benchmarks"] = [s for s in BENCHMARKS if s not in snapshots]
+    result["snapshot_ttl_seconds"] = _ATI_MARKET_TTL
+    return result
+
+
 @router.get("/market-overview/{symbol}", summary="ATI market benchmark research snapshot")
 def get_ati_market_overview(symbol: str):
     from src.services.ati_market_overview import BENCHMARKS, get_market_snapshot
     if symbol not in BENCHMARKS:
         raise HTTPException(status_code=422, detail="Unsupported benchmark")
     try:
-        return get_market_snapshot(symbol)
+        snapshot = get_market_snapshot(symbol)
+        with _ati_market_lock:
+            _ati_market_cache[symbol] = (_ati_clock(), snapshot)
+        return snapshot
     except Exception:
         logger.exception("ATI market snapshot failed")
         raise HTTPException(status_code=503, detail="Market snapshot unavailable")
