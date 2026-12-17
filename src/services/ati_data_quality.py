@@ -3,7 +3,7 @@ from datetime import datetime, date, timezone
 from math import isfinite
 import re
 
-def assess_daily_history(rows, adjustment=None, synthesized=None, *, now=None):
+def assess_daily_history(rows, adjustment=None, synthesized=None, *, now=None, price_only=False):
     now = now or datetime.now(timezone.utc)
     checks = {}
     dates = []
@@ -14,11 +14,11 @@ def assess_daily_history(rows, adjustment=None, synthesized=None, *, now=None):
             if not isinstance(d, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
                 raise ValueError("date")
             dates.append(date.fromisoformat(d))
-            values = [row[k] for k in ("open", "high", "low", "close", "volume")]
+            values = [row[k] for k in (("open", "high", "low", "close") if price_only else ("open", "high", "low", "close", "volume"))]
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and isfinite(v) for v in values):
                 raise ValueError("numeric")
-            o,h,l,c,v = values
-            if min(o,h,l,c) <= 0 or v < 0 or h < max(o,l,c) or l > min(o,c):
+            o,h,l,c = values[:4]
+            if min(o,h,l,c) <= 0 or (not price_only and values[4] < 0) or h < max(o,l,c) or l > min(o,c):
                 raise ValueError("OHLCV")
         except (ValueError, TypeError, KeyError, OverflowError):
             invalid += 1
