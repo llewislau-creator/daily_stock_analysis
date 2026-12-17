@@ -582,3 +582,15 @@ def get_ati_timeframes(
     except Exception:
         logger.exception("ATI timeframe history failed")
         raise HTTPException(status_code=503, detail="Timeframe history unavailable")
+
+
+@router.get("/market-overview/{symbol}", summary="ATI market benchmark research snapshot")
+def get_ati_market_overview(symbol: str):
+    from src.services.ati_market_overview import BENCHMARKS, get_market_snapshot
+    if symbol not in BENCHMARKS:
+        raise HTTPException(status_code=422, detail="Unsupported benchmark")
+    try:
+        return get_market_snapshot(symbol)
+    except Exception:
+        logger.exception("ATI market snapshot failed")
+        raise HTTPException(status_code=503, detail="Market snapshot unavailable")
