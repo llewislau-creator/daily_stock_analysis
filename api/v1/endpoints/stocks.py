@@ -40,6 +40,8 @@ from src.services.import_parser import (
     parse_import_from_text,
 )
 from src.services.stock_service import StockService
+from src.services.ati_data_quality import assess_daily_history
+import re
 from src.services.stock_profile_service import InvalidStockProfileCode, StockProfileService
 from src.services.run_diagnostics import sanitize_diagnostic_text
 from src.services.system_config_service import ConfigConflictError, SystemConfigService
@@ -537,6 +539,7 @@ def get_stock_history(
             data=data,
             price_adjustment=result.get("price_adjustment"),
             ohlc_synthesized=result.get("ohlc_synthesized"),
+            data_quality=assess_daily_history(result.get("data", []), result.get("price_adjustment"), result.get("ohlc_synthesized")) if period == "daily" and re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", stock_code) else None,
         )
     
     except ValueError as e:
