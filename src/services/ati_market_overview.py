@@ -72,6 +72,9 @@ def summarize_market(symbol, result, *, now=None):
     for n in (20,50,200):
         if len(closes) >= n:
             out["ma"+str(n)] = fsum(closes[-n:])/n
+    if len(closes) >= 21:
+        out["return20"] = (closes[-1]/closes[-21]-1)*100
+        out["return20_start"] = rows[-21]["date"]
     return out
 
 def get_market_snapshot(symbol):
