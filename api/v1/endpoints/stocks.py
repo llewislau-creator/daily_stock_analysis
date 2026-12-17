@@ -560,3 +560,25 @@ def get_stock_history(
                 "message": f"获取历史行情失败: {str(e)}"
             }
         )
+
+
+@router.get("/{stock_code}/timeframes", summary="ATI research timeframe history")
+def get_ati_timeframes(
+    stock_code: str,
+    period: str = Query("weekly", pattern="^(daily|weekly|monthly)$"),
+    days: int = Query(180, ge=1, le=365),
+):
+    from src.services.ati_timeframes import aggregate_history
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", stock_code):
+        raise HTTPException(status_code=422, detail="US-style ticker required")
+    try:
+        result = StockService().get_history_data(stock_code=stock_code, period="daily", days=days)
+        output = aggregate_history(result.get("data", []), period,
+                                   result.get("price_adjustment"), result.get("ohlc_synthesized"))
+        return dict(output, stock_code=stock_code, stock_name=result.get("stock_name"),
+                    requested_days=days)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Daily history failed timeframe validation")
+    except Exception:
+        logger.exception("ATI timeframe history failed")
+        raise HTTPException(status_code=503, detail="Timeframe history unavailable")
