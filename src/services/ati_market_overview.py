@@ -11,7 +11,9 @@ def assess_vix(rows, adjustment, synthesized, *, now=None):
     import pandas as pd
     now = now or datetime.now(timezone.utc)
     cal = xc.get_calendar("XNYS")
-    aligned, excluded = [], []
+    stamp = pd.Timestamp(now).tz_convert('UTC')
+    today = stamp.tz_convert('America/New_York').date()
+    aligned, excluded, incomplete = [], [], []
     invalid = 0
     dates = []
     for row in rows:
@@ -23,8 +25,13 @@ def assess_vix(rows, adjustment, synthesized, *, now=None):
             o,h,l,c = [row[k] for k in ("open","high","low","close")]
             if not all(isinstance(v,(int,float)) and not isinstance(v,bool) and isfinite(v) and v>0 for v in (o,h,l,c)) or h<max(o,l,c) or l>min(o,c):
                 raise ValueError("OHLC")
+            if d > today:
+                raise ValueError('future date')
             if cal.is_session(pd.Timestamp(d)):
-                aligned.append(row)
+                if d == today and cal.session_close(pd.Timestamp(d)) > stamp:
+                    incomplete.append(row['date'])
+                else:
+                    aligned.append(row)
             elif d.weekday()<5 and d < pd.Timestamp(now).tz_convert("America/New_York").date():
                 excluded.append(row["date"])
             else:
@@ -41,6 +48,8 @@ def assess_vix(rows, adjustment, synthesized, *, now=None):
     quality["invalid_rows"] = invalid + quality["invalid_rows"]
     quality["raw_rows"] = len(rows)
     quality["excluded_non_equity_sessions"] = excluded
+    quality["excluded_incomplete_sessions"] = incomplete
+    quality["limitations"].append("Current unfinished XNYS session excluded from VIX comparison metrics.")
     quality["volume_applicable"] = False
     quality["calendar"] = "XNYS comparison grid (not Cboe publication calendar)"
     quality["limitations"].append("VIX metrics exclude non-XNYS sessions; Cboe publication calendar is not independently verified. Volume is not applicable.")
