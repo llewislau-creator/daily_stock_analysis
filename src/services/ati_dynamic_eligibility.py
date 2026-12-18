@@ -68,11 +68,14 @@ def _assess_symbol(symbol, rows, bounds, stamp, context):
 
 def evaluate_manifest(manifest, as_of, *, path=None):
     snapshots = read_manifest(manifest, **({} if path is None else {"path":path}))
+    return _evaluate_snapshots(snapshots, manifest["bounds"], manifest["manifest_id"], as_of)
+
+def _evaluate_snapshots(snapshots, bounds, manifest_id, as_of):
     stamp = timestamp(as_of)
-    context = _historical_context(manifest["bounds"], stamp)
-    reports = {s:_assess_symbol(s,v["rows"],manifest["bounds"],stamp,context) for s,v in snapshots.items()}
+    context = _historical_context(bounds, stamp)
+    reports = {s:_assess_symbol(s,v["rows"],bounds,stamp,context) for s,v in snapshots.items()}
     benchmarks = apply_benchmark_gate(reports)
-    return {"version":"1.0","as_of":stamp.isoformat(),"manifest_id":manifest["manifest_id"],
+    return {"version":"1.0","as_of":stamp.isoformat(),"manifest_id":manifest_id,
             "reports":reports,"benchmarks":benchmarks,"signal_eligible":False,
             "execution_eligible":False,"point_in_time_verified":False}
 
