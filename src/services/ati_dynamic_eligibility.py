@@ -2,16 +2,25 @@
 from src.services.ati_snapshot_reader import read_manifest
 from src.services.ati_point_in_time import calendar, timestamp, completed_sessions, _aggregate
 from src.services.ati_calendar_alignment import align_rows
-from src.services.ati_corporate_actions import audit_rows
+from src.services.ati_corporate_actions import _audit_aligned
 
 BENCHMARKS = ("SPY", "QQQ", "IWM", "VIX")
 
+def _historical_context(bounds, stamp):
+    cal = calendar(bounds)
+    expected = [s.date().isoformat() for s in completed_sessions(cal, bounds, stamp)]
+    grid = [{"date":d,"Open":1,"High":1,"Low":1,"Close":1,"Volume":0} for d in expected]
+    references = {name: _aggregate(grid, cal, stamp, name) for name in ("weekly", "monthly")}
+    return cal, expected, references
+
 def assess_symbol(symbol, rows, bounds, as_of):
     stamp = timestamp(as_of)
-    cal = calendar(bounds)
+    return _assess_symbol(symbol, rows, bounds, stamp, _historical_context(bounds, stamp))
+
+def _assess_symbol(symbol, rows, bounds, stamp, context):
+    cal, expected, references = context
     alignment = align_rows(symbol, rows, bounds, stamp)
-    audit = audit_rows(symbol, rows, bounds, stamp)
-    expected = [s.date().isoformat() for s in completed_sessions(cal, bounds, stamp)]
+    audit = _audit_aligned(symbol, alignment)
     latest = expected[-1] if expected else None
     local = stamp.tz_convert("America/New_York").date().isoformat()
     decision = latest == local and local >= bounds["start"]
@@ -41,7 +50,7 @@ def assess_symbol(symbol, rows, bounds, as_of):
                 reasons.append("INSUFFICIENT_" + name.upper())
             # Daily contiguous coverage covers these recent periods; also require
             # that the most recent complete calendar periods actually exist.
-            reference = _aggregate([{"date":d,"Open":1,"High":1,"Low":1,"Close":1,"Volume":0} for d in expected], cal, stamp, name)
+            reference = references[name]
             if len(reference) < count or len(bars) < count or bars[-count:] and [x["date"] for x in bars[-count:]] != [x["date"] for x in reference[-count:]]:
                 reasons.append(name.upper() + "_WINDOW_GAP")
         # Index volatility jumps are diagnostic, not equity price errors.
@@ -60,7 +69,8 @@ def assess_symbol(symbol, rows, bounds, as_of):
 def evaluate_manifest(manifest, as_of, *, path=None):
     snapshots = read_manifest(manifest, **({} if path is None else {"path":path}))
     stamp = timestamp(as_of)
-    reports = {s:assess_symbol(s,v["rows"],manifest["bounds"],stamp) for s,v in snapshots.items()}
+    context = _historical_context(manifest["bounds"], stamp)
+    reports = {s:_assess_symbol(s,v["rows"],manifest["bounds"],stamp,context) for s,v in snapshots.items()}
     benchmarks = apply_benchmark_gate(reports)
     return {"version":"1.0","as_of":stamp.isoformat(),"manifest_id":manifest["manifest_id"],
             "reports":reports,"benchmarks":benchmarks,"signal_eligible":False,
