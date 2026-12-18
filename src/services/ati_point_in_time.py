@@ -1,5 +1,6 @@
 """Research-only session cutoff; not a certification of vendor point-in-time data."""
 from datetime import timedelta
+from functools import lru_cache
 import math
 import pandas as pd
 import exchange_calendars as xc
@@ -15,6 +16,11 @@ def calendar(bounds):
     return xc.get_calendar("XNYS",start=day(bounds["warmup"])-timedelta(days=40),
                            end=day(bounds["end"])+timedelta(days=40))
 
+@lru_cache(maxsize=8192)
+def _period_sessions(cal, period):
+    sessions = cal.sessions_in_range(period.start_time.normalize(), period.end_time.normalize())
+    return tuple(s.date().isoformat() for s in sessions), cal.session_close(sessions[-1]) if len(sessions) else None
+
 def _aggregate(rows,cal,stamp,period):
     groups={}
     for row in rows:
@@ -23,10 +29,10 @@ def _aggregate(rows,cal,stamp,period):
         groups.setdefault(p,[]).append(row)
     result=[]
     for p,items in sorted(groups.items()):
-        expected=cal.sessions_in_range(p.start_time.normalize(),p.end_time.normalize())
-        if not len(expected) or cal.session_close(expected[-1])>stamp:
+        expected, last_close = _period_sessions(cal, p)
+        if not expected or last_close>stamp:
             continue
-        if [r["date"] for r in items]!=[s.date().isoformat() for s in expected]:
+        if tuple(r["date"] for r in items)!=expected:
             continue
         # Aggregate provider OHLC only; adjustment consistency is a later gate.
         if any(type(r[k]) not in (int,float) or not math.isfinite(r[k]) or r[k]<=0 for r in items for k in ("Open","High","Low","Close")):
