@@ -7,7 +7,11 @@ from copy import deepcopy
 from src.services.ati_stock_universe import UNIVERSE, UNIVERSE_VERSION
 from src.services.ati_market_overview import get_market_snapshot
 from src.services.ati_market_regime import classify_market
-from src.services.ati_scanner_factors import get_stock_factors
+from src.services.ati_scanner_factors import compute_factors
+from src.services.stock_service import StockService
+from src.services.ati_trade_setup import evaluate_trade_setups
+from src.services.ati_strategy_engine import STRATEGIES
+import json
 from src.services.ati_scanner_ranking import rank_stocks
 from src.services.ati_data_quality import assess_daily_history
 
@@ -67,14 +71,28 @@ def _run():
         if g.get("score") is None or g.get("latest_date") != _session():
             raise ValueError("Market benchmarks unavailable")
         stocks = []
+        strategies = {}
+        service = StockService()
+        now = datetime.now(timezone.utc)
         for i,s in enumerate(UNIVERSE):
             with _lock:
                 _state["current_symbol"] = s
             try:
-                o = get_stock_factors(s)
+                history = service.get_history_data(s, period="daily", days=365)
+                o = compute_factors(s, history, now=now)
             except Exception:
                 o = dict(symbol=s,status="unavailable",signal_eligible=False,reason="Data fetch failed")
             stocks.append(o)
+            try:
+                if o.get('quality') is None:
+                    raise ValueError('History unavailable')
+                evaluation = evaluate_trade_setups(s, history, b, g, now=now)
+                if evaluation['signal_eligible'] is not False or evaluation['analysis']['signal_eligible'] is not False or any(x['signal_eligible'] is not False for x in evaluation['analysis']['strategies'] + evaluation['setups']):
+                    raise ValueError('Signal lock')
+                json.dumps(evaluation, allow_nan=False)
+                strategies[s] = evaluation
+            except Exception:
+                strategies[s] = dict(symbol=s,status='unavailable',signal_eligible=False,analysis=dict(signal_eligible=False,reason='Strategy evaluation failed',strategies=[dict(strategy=k,status='UNAVAILABLE',score=None,signal_eligible=False,short_term='UNAVAILABLE',swing='UNAVAILABLE') for k in STRATEGIES]),setups=[])
             with _lock:
                 _state["completed"] = i+1
             if i+1 < len(UNIVERSE):
@@ -87,7 +105,7 @@ def _run():
             item["reason"] = details[item["symbol"]].get("reason",item["reason"])
         with _lock:
             _result = dict(r, task_id=_state["task_id"], universe_version=UNIVERSE_VERSION,
-                           latest_date=g["latest_date"], market=g, details=details,
+                           latest_date=g["latest_date"], market=g, details=details, strategy_details=strategies,
                            completed_at=_now(), total=len(UNIVERSE))
             _finished = monotonic()
             _state.update(status="completed",finished_at=_now(),current_symbol=None,
