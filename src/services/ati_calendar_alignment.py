@@ -1,4 +1,5 @@
 """Read-only XNYS comparison-grid audit; not exchange or vendor certification."""
+from collections import Counter
 from src.services.ati_snapshot_reader import read_manifest, day
 from src.services.ati_point_in_time import calendar, timestamp
 
@@ -17,7 +18,7 @@ def align_rows(symbol, rows, bounds, as_of):
     observed = set(dates)
     aligned = observed & expected_set
     extra = sorted(observed - expected_set)
-    duplicates = sorted({d for d in dates if dates.count(d) > 1})
+    duplicates = sorted(d for d, count in Counter(dates).items() if count > 1)
     ordered = dates == sorted(dates)
     missing = sorted(expected_set - aligned)
     first = min(aligned) if aligned else None
