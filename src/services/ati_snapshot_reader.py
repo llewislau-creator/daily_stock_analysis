@@ -134,3 +134,42 @@ def read_manifest(manifest, *, path=DB):
                 raise ValueError("Pinned snapshot mismatch")
             result[symbol]=snap
     return result
+
+
+def _freeze(value):
+    from types import MappingProxyType
+    if isinstance(value, dict):
+        return MappingProxyType({k:_freeze(v) for k,v in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(v) for v in value)
+    return value
+
+class VerifiedSnapshotContext:
+    """Job-local verified snapshots; trusted replay infrastructure only."""
+    __slots__ = ("_manifest_id", "_bounds", "_snapshots")
+
+    def __init__(self, manifest, *, path=DB):
+        # Detach caller-owned manifest before verifying and retaining it.
+        pinned = parse(canonical(manifest))
+        snapshots = read_manifest(pinned, path=path)
+        object.__setattr__(self, "_manifest_id", pinned["manifest_id"])
+        object.__setattr__(self, "_bounds", _freeze(pinned["bounds"]))
+        object.__setattr__(self, "_snapshots", _freeze(snapshots))
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Verified context is read-only")
+
+    def __delattr__(self, name):
+        raise AttributeError("Verified context is read-only")
+
+    @property
+    def manifest_id(self):
+        return self._manifest_id
+
+    def cutoff(self, as_of):
+        from src.services.ati_point_in_time import _cutoff_snapshots
+        return _cutoff_snapshots(self._snapshots, self._bounds, as_of)
+
+    def evaluate(self, as_of):
+        from src.services.ati_dynamic_eligibility import _evaluate_snapshots
+        return _evaluate_snapshots(self._snapshots, self._bounds, self._manifest_id, as_of)
