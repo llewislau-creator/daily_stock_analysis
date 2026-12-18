@@ -1,20 +1,23 @@
-"""ATI V1.1 daily research rules inspired by DSA YAML; not calibrated or trade eligible."""
+"""ATI V1.2 daily research rules inspired by DSA YAML; not calibrated or trade eligible."""
 import math
+from datetime import datetime, timezone
+from src.services.ati_strategy_timeframes import evaluate_timeframes
 import pandas as pd
 from src.services.ati_scanner_factors import compute_factors, relative_strength
 
 STRATEGIES = ("bull_trend","vcp_breakout","momentum_quality","shrink_pullback",
               "volume_breakout","turtle_donchian","ma_golden_cross","bollinger_squeeze")
-VERSION = "1.1"
+VERSION = "1.2"
 
 def evaluate_strategies(symbol, history, benchmarks, regime, *, now=None):
+    now = now or datetime.now(timezone.utc)
     stock = compute_factors(symbol, history, now=now)
     out = dict(version=VERSION,symbol=symbol,status="unavailable",signal_eligible=False,
-               quality=stock["quality"],strategies=[],limitations=[
+               quality=stock["quality"],strategies=[],timeframes=None,limitations=[
                "Uncalibrated daily technical subset of DSA rules; news, fundamentals, ADX and chip distribution not evaluated.",
                "No execution authorization or independent price certification."])
     def unavailable(reason):
-        return dict(out,reason=reason,strategies=[dict(strategy=s,status="UNAVAILABLE",score=None,signal_eligible=False) for s in STRATEGIES])
+        return dict(out,reason=reason,strategies=[dict(strategy=s,status="UNAVAILABLE",score=None,short_term="UNAVAILABLE",swing="UNAVAILABLE",signal_eligible=False) for s in STRATEGIES])
     if stock["status"]!="research_only":
         return unavailable(stock.get("reason","Quality gate"))
     if not isinstance(regime, dict) or regime.get("version") != "1":
@@ -25,6 +28,19 @@ def evaluate_strategies(symbol, history, benchmarks, regime, *, now=None):
     rs = relative_strength(stock,benchmarks)
     if rs is None or regime.get("signal_eligible") is not False or regime.get("regime")!="UNVERIFIED" or regime.get("latest_date")!=stock["latest_date"] or regime.get("research_regime") not in ("STRONG_BULL","BULL","NEUTRAL","BEAR","HIGH_RISK") or regime.get("score") is None:
         return unavailable("Market context unavailable")
+    tf = evaluate_timeframes(history, now=now)
+    out["timeframes"] = tf
+    if tf.get("status") != "research_only" or tf.get("signal_eligible") is not False or tf.get("latest_date") != stock["latest_date"]:
+        return unavailable("Timeframe context unavailable")
+    def mode_filter(mode, state):
+        confirmation = tf.get(mode)
+        if confirmation not in ("ALIGNED","MIXED","RESTRICTED"):
+            return "UNAVAILABLE"
+        if regime["research_regime"] in ("BEAR","HIGH_RISK") or confirmation == "RESTRICTED":
+            return "RESTRICTED"
+        if state not in ("READY","TRIGGERED"):
+            return "NO_SETUP"
+        return confirmation
     df=pd.DataFrame(history["data"])
     c,h,l,v=(df[k].astype(float) for k in ("close","high","low","volume"))
     f=stock["factors"]; p=f["close"]
@@ -67,7 +83,8 @@ def evaluate_strategies(symbol, history, benchmarks, regime, *, now=None):
         passed=sum(checks.values()); total=len(checks)
         state="TRIGGERED" if all(checks.values()) and trigger else "READY" if all(checks.values()) and ready else "FORMING" if passed>=total/2 else "NO_SETUP"
         out["strategies"].append(dict(strategy=name,status=state,score=round(100*passed/total,4),
-            checks=checks,metrics=metrics or {},signal_eligible=False))
+            checks=checks,metrics=metrics or {},short_term=mode_filter("short_term",state),
+            swing=mode_filter("swing",state),signal_eligible=False))
     add("bull_trend",dict(short_trend=short,long_trend=long,price_near_ma5=0<=p/m(5)-1<=.05,not_extended=p/m(20)-1<=.10),p>c.iloc[-2] and rv>=1,True)
     add("vcp_breakout",dict(stage2=p>m(20)>m(60) and m(20)>ma[20].iloc[-6] and roc60>0,
         near_high=p>=.88*prior(60),contraction=contraction,squeeze=squeeze),high20<p<=1.05*high20 and rv>=1.5 and rising,rv<=.85,dict(pivot=high20,contraction_ratio=recent/old if old>0 else None))
