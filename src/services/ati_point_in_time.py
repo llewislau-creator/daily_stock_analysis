@@ -16,6 +16,14 @@ def calendar(bounds):
     return xc.get_calendar("XNYS",start=day(bounds["warmup"])-timedelta(days=40),
                            end=day(bounds["end"])+timedelta(days=40))
 
+@lru_cache(maxsize=32)
+def _daily_schedule(cal, start, end):
+    return tuple((s, cal.session_close(s)) for s in cal.sessions_in_range(start, end))
+
+def completed_sessions(cal, bounds, stamp):
+    # Cache calendar boundaries only; apply the cutoff on every invocation.
+    return tuple(s for s, close in _daily_schedule(cal, bounds["warmup"], bounds["end"]) if close <= stamp)
+
 @lru_cache(maxsize=8192)
 def _period_sessions(cal, period):
     sessions = cal.sessions_in_range(period.start_time.normalize(), period.end_time.normalize())
@@ -53,8 +61,7 @@ def cutoff(manifest,as_of,*,path=None):
     local=stamp.tz_convert("America/New_York").date()
     if not day(bounds["warmup"])<=local<=day(bounds["end"]):
         raise ValueError("Cutoff outside snapshot window")
-    sessions=cal.sessions_in_range(bounds["warmup"],bounds["end"])
-    completed=[s for s in sessions if cal.session_close(s)<=stamp]
+    completed=completed_sessions(cal,bounds,stamp)
     allowed={s.date().isoformat() for s in completed}
     latest=completed[-1] if completed else None
     decision_session=latest is not None and latest.date()==local and local>=day(bounds["start"])
