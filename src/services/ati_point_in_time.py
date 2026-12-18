@@ -56,7 +56,10 @@ def _aggregate(rows,cal,stamp,period):
 def cutoff(manifest,as_of,*,path=None):
     stamp=timestamp(as_of)
     snapshots=read_manifest(manifest,**({} if path is None else {"path":path}))
-    bounds=manifest["bounds"]
+    return _cutoff_snapshots(snapshots, manifest["bounds"], stamp)
+
+def _cutoff_snapshots(snapshots, bounds, as_of):
+    stamp=timestamp(as_of)
     cal=calendar(bounds)
     local=stamp.tz_convert("America/New_York").date()
     if not day(bounds["warmup"])<=local<=day(bounds["end"]):
