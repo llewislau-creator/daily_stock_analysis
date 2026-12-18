@@ -88,5 +88,31 @@ def summarize_market(symbol, result, *, now=None):
 
 def get_market_snapshot(symbol):
     from src.services.stock_service import StockService
-    result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365)
-    return summarize_market(symbol, result)
+    if symbol != "VIX":
+        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365)
+        return summarize_market(symbol, result)
+    from src.services import ati_vix_provider
+    try:
+        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365)
+        primary = summarize_market(symbol, result)
+        reason = "quality_failed"
+    except Exception:
+        primary = summarize_market(symbol, {})
+        reason = "request_or_validation_failed"
+    primary["data_source"] = "yahoo_finance"
+    if primary["status"] == "research_only" and primary["rows"] >= 200:
+        return primary
+    if not ati_vix_provider.enabled():
+        return primary
+    try:
+        expected = assess_daily_history([])["expected_latest_date"]
+        fallback = ati_vix_provider.fallback_snapshot(summarize_market, expected)
+        if fallback["status"] == "research_only" and fallback["rows"] >= 200 and fallback["latest_date"] == expected:
+            fallback["fallback_reason"] = reason
+            return fallback
+        primary["fallback_status"] = "quality_failed"
+    except Exception:
+        primary["fallback_status"] = "request_or_validation_failed"
+    primary["status"] = "unavailable"
+    primary["signal_eligible"] = False
+    return primary
