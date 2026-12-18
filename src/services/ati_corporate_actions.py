@@ -10,7 +10,10 @@ def finite(value):
         return False
 
 def audit_rows(symbol, rows, bounds, as_of):
-    aligned = align_rows(symbol, rows, bounds, as_of)
+    return _audit_aligned(symbol, align_rows(symbol, rows, bounds, as_of))
+
+def _audit_aligned(symbol, aligned):
+    """Internal helper: consume alignment computed from the same rows and cutoff."""
     issues, events, factors, warnings = [], [], [], []
     previous = None
     for row in aligned["rows"]:
