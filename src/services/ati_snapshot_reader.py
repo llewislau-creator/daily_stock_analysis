@@ -90,6 +90,8 @@ def read_snapshot(snapshot_id, *, path=DB):
         return verify(record)
 
 def build_manifest(bounds, *, symbols=SYMBOLS, path=DB):
+    # Detach caller-owned bounds so returned manifests cannot mutate them.
+    bounds=parse(canonical(bounds))
     symbols=tuple(symbols)
     if not symbols or len(set(symbols))!=len(symbols) or any(s not in SYMBOLS for s in symbols):
         raise ValueError("Invalid symbols")
