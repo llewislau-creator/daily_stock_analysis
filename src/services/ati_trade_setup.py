@@ -1,10 +1,10 @@
 """Hypothetical long-side scenarios, never orders or executable signals."""
 from datetime import datetime, timezone
-from math import isfinite
+from math import isfinite, isclose
 from src.services.ati_strategy_engine import evaluate_strategies
 from src.services.ati_scanner_factors import compute_factors
 
-VERSION="1"
+VERSION="1.1"
 
 def evaluate_trade_setups(symbol, history, benchmarks, regime, *, now=None):
     now=now or datetime.now(timezone.utc)
@@ -34,7 +34,7 @@ def evaluate_trade_setups(symbol, history, benchmarks, regime, *, now=None):
                 if pivot is None or not isfinite(pivot) or pivot<=0:
                     continue
                 entry=max(p,pivot)
-                if entry>pivot*1.05:
+                if entry>pivot*1.05 and not isclose(entry,pivot*1.05,rel_tol=1e-14,abs_tol=0.0):
                     item["status"]="EXTENDED"
                     continue
             else:
@@ -44,7 +44,7 @@ def evaluate_trade_setups(symbol, history, benchmarks, regime, *, now=None):
             risk=upper-stop
             if not all(isfinite(x) for x in (entry,upper,stop,risk)) or not 0<stop<entry<=upper or risk<=0:
                 continue
-            if risk/upper>.10:
+            if risk/upper>.10 and not isclose(risk/upper,.10,rel_tol=0.0,abs_tol=1e-14):
                 item["status"]="RISK_TOO_WIDE"
                 continue
             target1=upper+2*risk
