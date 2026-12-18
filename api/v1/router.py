@@ -14,6 +14,7 @@ from fastapi import APIRouter
 from api.v1.endpoints import (
     agent,
     ati_scanner,
+    ati_risk,
     ati_strategies,
     alerts,
     screening,
@@ -134,3 +135,5 @@ router.include_router(
 router.include_router(ati_scanner.router, prefix="/scanner", tags=["ATI Scanner"])
 
 router.include_router(ati_strategies.router, prefix="/strategies", tags=["ATI Strategies"])
+
+router.include_router(ati_risk.router, prefix="/risk", tags=["ATI Risk"])
