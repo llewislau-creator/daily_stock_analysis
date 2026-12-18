@@ -1,7 +1,7 @@
 """Read-only XNYS comparison-grid audit; not exchange or vendor certification."""
 from collections import Counter
 from src.services.ati_snapshot_reader import read_manifest, day
-from src.services.ati_point_in_time import calendar, timestamp
+from src.services.ati_point_in_time import calendar, timestamp, completed_sessions
 
 def align_rows(symbol, rows, bounds, as_of):
     stamp = timestamp(as_of)
@@ -9,7 +9,7 @@ def align_rows(symbol, rows, bounds, as_of):
     if not day(bounds["warmup"]) <= local <= day(bounds["end"]):
         raise ValueError("Cutoff outside snapshot window")
     cal = calendar(bounds)
-    expected = [s.date().isoformat() for s in cal.sessions_in_range(bounds["warmup"], bounds["end"]) if cal.session_close(s) <= stamp]
+    expected = [s.date().isoformat() for s in completed_sessions(cal, bounds, stamp)]
     expected_set = set(expected)
     # Only inspect dates visible at the cutoff; non-grid dates on the current
     # local day are not assumed completed.
