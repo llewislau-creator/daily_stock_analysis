@@ -1,6 +1,6 @@
 """Research eligibility only; never authorizes execution."""
 from src.services.ati_snapshot_reader import read_manifest
-from src.services.ati_point_in_time import calendar, timestamp, _aggregate
+from src.services.ati_point_in_time import calendar, timestamp, completed_sessions, _aggregate
 from src.services.ati_calendar_alignment import align_rows
 from src.services.ati_corporate_actions import audit_rows
 
@@ -11,7 +11,7 @@ def assess_symbol(symbol, rows, bounds, as_of):
     cal = calendar(bounds)
     alignment = align_rows(symbol, rows, bounds, stamp)
     audit = audit_rows(symbol, rows, bounds, stamp)
-    expected = [s.date().isoformat() for s in cal.sessions_in_range(bounds["warmup"], bounds["end"]) if cal.session_close(s) <= stamp]
+    expected = [s.date().isoformat() for s in completed_sessions(cal, bounds, stamp)]
     latest = expected[-1] if expected else None
     local = stamp.tz_convert("America/New_York").date().isoformat()
     decision = latest == local and local >= bounds["start"]
