@@ -21,12 +21,17 @@ def _assess_symbol(symbol, rows, bounds, stamp, context):
     cal, expected, references = context
     alignment = align_rows(symbol, rows, bounds, stamp)
     audit = _audit_aligned(symbol, alignment)
-    latest = expected[-1] if expected else None
-    local = stamp.tz_convert("America/New_York").date().isoformat()
-    decision = latest == local and local >= bounds["start"]
     usable = audit["rows"]
     weekly = _aggregate(usable, cal, stamp, "weekly")
     monthly = _aggregate(usable, cal, stamp, "monthly")
+    return _report(symbol, bounds, stamp, context, alignment, audit, weekly, monthly)
+
+def _report(symbol, bounds, stamp, context, alignment, audit, weekly, monthly):
+    cal, expected, references = context
+    usable = audit["rows"]
+    latest = expected[-1] if expected else None
+    local = stamp.tz_convert("America/New_York").date().isoformat()
+    decision = latest == local and local >= bounds["start"]
     common = []
     if not decision:
         common.append("NOT_DECISION_SESSION")
