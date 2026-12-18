@@ -4,7 +4,10 @@ from src.services.ati_calendar_alignment import align_rows
 from src.services.ati_snapshot_reader import read_manifest
 
 def finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except (OverflowError, TypeError):
+        return False
 
 def audit_rows(symbol, rows, bounds, as_of):
     aligned = align_rows(symbol, rows, bounds, as_of)
@@ -27,6 +30,9 @@ def audit_rows(symbol, rows, bounds, as_of):
         if symbol == "VIX":
             if any(v is not None and (not finite(v) or v != 0) for v in (dividend,split)):
                 issues.append({"date":d,"reason":"UNEXPECTED_INDEX_ACTION"})
+            volume = row.get("Volume")
+            if volume is not None and (not finite(volume) or volume < 0 or volume > 2**53-1 or int(volume) != volume):
+                issues.append({"date":d,"reason":"INVALID_VOLUME"})
         else:
             if not finite(dividend) or dividend < 0:
                 issues.append({"date":d,"reason":"INVALID_DIVIDEND"})
@@ -37,7 +43,7 @@ def audit_rows(symbol, rows, bounds, as_of):
             elif split > 0:
                 events.append({"date":d,"type":"REVERSE_SPLIT" if split < 1 else "SPLIT","value":split})
             volume = row.get("Volume")
-            if not finite(volume) or volume < 0:
+            if not finite(volume) or volume < 0 or volume > 2**53-1 or int(volume) != volume:
                 issues.append({"date":d,"reason":"INVALID_VOLUME"})
         if previous is not None:
             pc,pf = previous
