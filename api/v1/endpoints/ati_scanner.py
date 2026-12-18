@@ -36,6 +36,7 @@ def results():
     if r is None:
         raise HTTPException(409,"No fresh completed scan")
     r.pop("details",None)
+    r.pop("strategy_details",None)
     return r
 
 @router.get("/stock/{symbol}")
