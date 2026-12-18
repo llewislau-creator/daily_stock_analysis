@@ -61,14 +61,20 @@ def evaluate_manifest(manifest, as_of, *, path=None):
     snapshots = read_manifest(manifest, **({} if path is None else {"path":path}))
     stamp = timestamp(as_of)
     reports = {s:assess_symbol(s,v["rows"],manifest["bounds"],stamp) for s,v in snapshots.items()}
+    benchmarks = apply_benchmark_gate(reports)
+    return {"version":"1.0","as_of":stamp.isoformat(),"manifest_id":manifest["manifest_id"],
+            "reports":reports,"benchmarks":benchmarks,"signal_eligible":False,
+            "execution_eligible":False,"point_in_time_verified":False}
+
+def apply_benchmark_gate(reports):
+    """Apply the shared gate to fresh symbol reports, including fault-injection tests."""
     benchmarks = {}
     for mode in ("short","swing"):
         missing = [s for s in BENCHMARKS if s not in reports or not reports[s]["modes"][mode]["research_eligible"]]
         benchmarks[mode] = {"research_eligible":not missing,"unavailable":missing}
         for s,r in reports.items():
             if s not in BENCHMARKS and missing:
-                r["modes"][mode]["reasons"].append("BENCHMARK_UNAVAILABLE")
+                if "BENCHMARK_UNAVAILABLE" not in r["modes"][mode]["reasons"]:
+                    r["modes"][mode]["reasons"].append("BENCHMARK_UNAVAILABLE")
                 r["modes"][mode]["research_eligible"] = False
-    return {"version":"1.0","as_of":stamp.isoformat(),"manifest_id":manifest["manifest_id"],
-            "reports":reports,"benchmarks":benchmarks,"signal_eligible":False,
-            "execution_eligible":False,"point_in_time_verified":False}
+    return benchmarks
