@@ -36,9 +36,11 @@ reports/
 *.log
 
 # 忽略测试和文档
-tests/
+tests/*
 test_*.py
 *_test.py
+!tests/ati/
+!tests/ati/**
 docs/
 *.md
 !README.md
