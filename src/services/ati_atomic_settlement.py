@@ -1,5 +1,5 @@
 """Reference atomic research replay; explicit fixed quantity, no shared capital."""
-from copy import deepcopy
+from copy import deepcopy,copy
 from decimal import Decimal
 from src.services.ati_historical_entry_exit import HistoricalEntryExit
 from src.services.ati_strategy_trade_ledger import StrategyTradeLedger
@@ -24,11 +24,16 @@ class AtomicSettlement:
             # Snapshot context is immutable and contains mapping proxies.
             context=original._gate._c
             memo[id(context)]=context
+            memo[id(original._events)]=original._events
             engine=deepcopy(original,memo)
-            ledger=deepcopy(self._ledger)
+            # Ledger methods replace records and copy an account before settlement.
+            # Existing records/accounts are read-only during this transaction.
+            ledger=copy(self._ledger)
+            ledger._trades=dict(self._ledger._trades)
+            ledger._accounts=dict(self._ledger._accounts)
             pending=deepcopy(engine._pending)
             opened=deepcopy(engine._open)
-            candidates=deepcopy(engine._mode._items)
+            candidates={cid:deepcopy(engine._mode._items[cid]) for cid in pending}
             observations=engine.step(event,symbols=symbols)
             ids={t["candidate_id"]:t["trade_id"] for t in ledger._trades.values()}
             for o in observations:
