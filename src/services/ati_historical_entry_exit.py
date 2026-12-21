@@ -1,5 +1,7 @@
 """Research entry and exit observations; no fills, cash or verified prices."""
 from decimal import Decimal
+from src.services.ati_holding_audit import audit_session
+from src.services.ati_point_in_time import calendar
 from src.services.ati_exit_execution import resolve_exit
 from copy import deepcopy
 from src.services.ati_mode_backtest import ModeBacktest
@@ -11,6 +13,9 @@ class HistoricalEntryExit:
     def __init__(self,context,*,resolve_exits=False):
         self._resolve_exits=resolve_exits
         self._exits={}
+        self._provisional={}
+        self._holding_reviews={}
+        self._calendar=calendar(context._bounds)
         self._tainted=set()
         self._mode=ModeBacktest(context)
         self._gate=PriceConversionGate(context)
@@ -74,6 +79,15 @@ class HistoricalEntryExit:
                     record(cid,status,reason,reference_price=str(p) if p is not None else None)
             elif event.kind==EventKind.SESSION_CLOSE:
                 for cid,q in list(self._open.items()):
+                    if cid in self._tainted: continue
+                    previous=self._calendar.previous_session(event.session).date().isoformat()
+                    audit=audit_session(q['symbol'],previous,event,self._rows.get(q['symbol'],{}))
+                    self._holding_reviews.setdefault(cid,[]).append(audit)
+                    if audit['status']=='quarantined':
+                        self._tainted.add(cid)
+                        self._provisional.pop(cid,None)
+                        record(cid,'REVIEW_REQUIRED','HOLDING_AUDIT',detail=audit['reasons'])
+                        continue
                     try:
                         row=self._rows[q["symbol"]][event.session]
                         o,h,l,c=(positive(row[k]) for k in ("Open","High","Low","Close"))
@@ -101,15 +115,22 @@ class HistoricalEntryExit:
         for cid,q in list(self._open.items()):
             if cid in self._tainted: continue
             row=self._rows.get(q["symbol"],{}).get(event.session,{})
-            result=resolve_exit(event,row,q["levels"],entry_session=q["scheduled_at"][:10])
+            result=self._provisional.get(cid) if event.kind==EventKind.SESSION_CLOSE else None
+            if result is None:
+                result=resolve_exit(event,row,q["levels"],entry_session=q["scheduled_at"][:10])
             if result["status"]=="REVIEW_REQUIRED":
                 self._tainted.add(cid)
                 record(cid,"REVIEW_REQUIRED",result["reason"])
             elif result["status"]=="EXIT_QUOTED":
+                if event.kind==EventKind.SESSION_OPEN:
+                    self._provisional[cid]=result
+                    record(cid,"EXIT_PROVISIONAL",result["reason"],reference_price=result["reference_price"])
+                    continue
+                self._provisional.pop(cid,None)
                 self._mode.transition(cid,"CLOSED",event.at,reason=result["reason"])
                 self._exits[cid]=result
                 del self._open[cid]
                 record(cid,"CLOSED",result["reason"],reference_price=result["reference_price"])
 
     def snapshot(self):
-        return deepcopy(dict(lifecycle=self._mode.snapshot(),pending=self._pending,open=self._open,boundary_reviews=self._review,exits=self._exits,tainted=sorted(self._tainted),failed=self._failed,events_processed=self._cursor,**{k:False for k in LOCKS}))
+        return deepcopy(dict(lifecycle=self._mode.snapshot(),pending=self._pending,open=self._open,boundary_reviews=self._review,exits=self._exits,provisional_exits=self._provisional,holding_reviews=self._holding_reviews,tainted=sorted(self._tainted),failed=self._failed,events_processed=self._cursor,**{k:False for k in LOCKS}))
