@@ -31,7 +31,14 @@ class AtomicSettlement:
             context=original._gate._c
             memo[id(context)]=context
             memo[id(original._events)]=original._events
-            if self._incremental:
+            decision=original._mode._replay._engine._decision
+            # Index contains immutable snapshot rows (mapping proxies).
+            memo[id(decision.index)]=decision.index
+            memo[id(decision.regime._cal)]=decision.regime._cal
+            if self._audit_write_set:
+                # Audit mode isolates even unexpected in-place mutations.
+                memo.pop(id(original._mode._items),None)
+            if self._incremental and not self._audit_write_set:
                 # ModeBacktest replaces candidate records, never mutates their nested levels.
                 items=original._mode._items
                 memo[id(items)]=dict(items)
@@ -41,6 +48,9 @@ class AtomicSettlement:
             ledger=copy(self._ledger)
             ledger._trades=dict(self._ledger._trades)
             ledger._accounts=dict(self._ledger._accounts)
+            if self._audit_write_set:
+                ledger._trades=deepcopy(ledger._trades)
+                ledger._accounts=deepcopy(ledger._accounts)
             pending=deepcopy(engine._pending)
             opened=deepcopy(engine._open)
             candidates={cid:deepcopy(engine._mode._items[cid]) for cid in pending}
