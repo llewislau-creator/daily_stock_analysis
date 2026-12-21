@@ -31,7 +31,7 @@ def historical_strategy_regression():
     timeline=[regime.advance(e.at) for e in events if e.kind==EventKind.SESSION_CLOSE]
     def replay(shadow):
         start=time.perf_counter()
-        engine=AtomicSettlement(context,quantity=10)
+        engine=AtomicSettlement(context,quantity=10,incremental=shadow)
         factors=IncrementalFactors(context) if shadow else None
         digest=hashlib.sha256(); counts=Counter(); timings=Counter()
         for e in events:
@@ -48,7 +48,9 @@ def historical_strategy_regression():
                 require(all(r.get(k) is False for k in LOCKS),"Observation locks")
                 counts[r["status"]]+=1
             digest.update(canonical_replay(observations)+b"\n")
+        reconciled=engine.reconcile_all()
         snap=engine.snapshot()
+        require(reconciled==len(snap['ledger']['trades']),'Final reconciliation coverage')
         require(not snap["failed"] and snap["replay"]["events_processed"]==5020,"Event coverage")
         require(all(snap.get(k) is False for k in LOCKS),"Replay locks")
         stats=snap["replay"]["lifecycle"]["statistics"]
@@ -67,7 +69,7 @@ def historical_strategy_regression():
                 require(sum(g[k] for g in report["by_mode"].values())==report["overall"][k],"Mode reconciliation "+k)
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
         digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
-        return dict(event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+        return dict(incremental=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
     a=replay(True); b=replay(False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
