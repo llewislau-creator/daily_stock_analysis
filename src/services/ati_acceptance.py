@@ -80,7 +80,7 @@ def historical():
     return {"manifest_id":mf["manifest_id"],"per_replay":a[0],"replays":2,"quote_sha256":a[1]}
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("--historical",action="store_true"); args=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument("--historical",action="store_true"); p.add_argument("--strategy-historical",action="store_true"); args=p.parse_args()
     t=time.perf_counter(); stream=io.StringIO()
     result=unittest.TextTestRunner(stream=stream,verbosity=2).run(unittest.defaultTestLoader.discover("tests/ati"))
     report={"schema_version":1,"unit":{"tests":result.testsRun,"failures":len(result.failures),"errors":len(result.errors),"skipped":len(result.skipped),"passed":result.wasSuccessful() and result.testsRun>0 and not result.skipped},"historical":{"status":"NOT_RUN"},"signal_eligible":False,"execution_eligible":False,"point_in_time_verified":False,"execution_price_verified":False}
@@ -90,7 +90,14 @@ def main():
             report["historical"]={"status":"PASS",**historical()}
             report["historical"]["regime"]={"status":"PASS",**historical_regression()}
         except Exception as exc: report["historical"]={"status":"FAIL","error":str(exc)}
+    report["strategy_historical"]={"status":"NOT_RUN"}
+    if args.strategy_historical and report["unit"]["passed"]:
+        try:
+            from src.services.ati_strategy_regression import historical_strategy_regression
+            report["strategy_historical"]=historical_strategy_regression()
+        except Exception as exc: report["strategy_historical"]={"status":"FAIL","error":str(exc)}
     report["passed"]=report["unit"]["passed"] and (not args.historical or report["historical"]["status"]=="PASS")
+    report["passed"]=report["passed"] and (not args.strategy_historical or report["strategy_historical"]["status"]=="PASS")
     report["elapsed_seconds"]=round(time.perf_counter()-t,3)
     print(stream.getvalue()); print(json.dumps(report,sort_keys=True,allow_nan=False))
     return 0 if report["passed"] else 1
