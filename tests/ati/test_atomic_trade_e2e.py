@@ -108,3 +108,35 @@ class AtomicTradeE2ETests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Exit evidence mismatch"): e.step(events[5])
         self.assertEqual(e.snapshot()["ledger"],before["ledger"])
         self.assertEqual(e.snapshot()["replay"],before["replay"])
+    def test_incremental_parity(self):
+        from src.services.ati_replay_serialization import canonical_replay
+        for scenario in (dict(profit=True),dict(collision=True),dict(dividend=True),dict(gap=True)):
+            a,events=self.setup_trade(**scenario)
+            b,_=self.setup_trade(**scenario)
+            b._incremental=True
+            for event in events[4:10]:
+                self.assertEqual(a.step(event),b.step(event))
+                self.assertEqual(canonical_replay(a.snapshot()),canonical_replay(b.snapshot()))
+            self.assertEqual(a.reconcile_all(),b.reconcile_all())
+    def test_incremental_multi_trade_rollback(self):
+        e,events=self.setup_trade(multiple=True)
+        e._incremental=True
+        before=e.snapshot()
+        original=StrategyTradeLedger.enter
+        def enter(ledger,*args,**kwargs):
+            if ledger._trades: raise ValueError("Second trade fault")
+            return original(ledger,*args,**kwargs)
+        with patch.object(StrategyTradeLedger,"enter",enter):
+            with self.assertRaisesRegex(ValueError,"Second trade fault"): e.step(events[4])
+        self.assertEqual(e.snapshot()["ledger"],before["ledger"])
+        self.assertEqual(e.snapshot()["replay"],before["replay"])
+    def test_incremental_write_set(self):
+        e,events=self.setup_trade(profit=True)
+        e._incremental=True
+        e.step(events[4])
+        self.assertEqual(len(e._last_write_set),1)
+        e.step(events[5])
+        self.assertEqual(len(e._last_write_set),1)
+        e.step(events[6])
+        self.assertEqual(e._last_write_set,())
+        self.assertEqual(e.reconcile_all(),1)
