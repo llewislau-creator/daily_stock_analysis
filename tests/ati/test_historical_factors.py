@@ -31,6 +31,7 @@ class HistoricalFactorTests(unittest.TestCase):
     def test_missing_and_gap(self):
         self.assertEqual(self.engine.evaluate("MSFT",self.t)["reason"],"MISSING_SNAPSHOT")
         self.c._snapshots["AAPL"]["rows"]=[r for r in self.c._snapshots["AAPL"]["rows"] if r["date"]!="2024-01-02"]
+        self.engine=HistoricalFactors(self.c)
         self.assertEqual(self.engine.evaluate("AAPL",self.t)["reason"],"HISTORY_GAP")
     def test_open_rejected(self):
         self.assertEqual(self.engine.evaluate("AAPL",self.cal.session_open("2024-01-03"))["reason"],"NOT_DECISION_CLOSE")
