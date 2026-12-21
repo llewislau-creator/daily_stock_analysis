@@ -9,7 +9,7 @@ from src.services.ati_historical_clock import historical_events,EventKind
 from src.services.ati_signal_replay import LOCKS
 from src.services.ati_incremental_factors import IncrementalFactors
 from src.services.ati_atomic_settlement import AtomicSettlement
-from dataclasses import asdict,is_dataclass
+from src.services.ati_replay_serialization import canonical_replay
 from src.services.ati_incremental_regime import IncrementalRegime
 from src.services.ati_strategy_attribution import attribute
 from decimal import Decimal,localcontext,Context
@@ -33,7 +33,7 @@ def historical_strategy_regression():
         start=time.perf_counter()
         engine=AtomicSettlement(context,quantity=10)
         factors=IncrementalFactors(context) if shadow else None
-        digest=hashlib.sha256(); counts=Counter()
+        digest=hashlib.sha256(); counts=Counter(); timings=Counter()
         for e in events:
             decision=e.kind==EventKind.STRATEGY_DECISION
             if decision and factors is not None:
@@ -41,11 +41,13 @@ def historical_strategy_regression():
                     r=factors.advance(s,e.at)
                     require(all(r.get(k) is False for k in LOCKS),"Factor locks")
                     counts["shadow:"+r["status"]]+=1
+            event_start=time.perf_counter()
             observations=engine.step(e,symbols=symbols if decision else ())
+            timings[e.kind.value]+=time.perf_counter()-event_start
             for r in observations:
                 require(all(r.get(k) is False for k in LOCKS),"Observation locks")
                 counts[r["status"]]+=1
-            digest.update(json.dumps(observations,sort_keys=True,default=lambda x: asdict(x) if is_dataclass(x) else str(x),allow_nan=False).encode()+b"\n")
+            digest.update(canonical_replay(observations)+b"\n")
         snap=engine.snapshot()
         require(not snap["failed"] and snap["replay"]["events_processed"]==5020,"Event coverage")
         require(all(snap.get(k) is False for k in LOCKS),"Replay locks")
@@ -64,8 +66,8 @@ def historical_strategy_regression():
                 require(sum(g[k] for g in report["groups"])==report["overall"][k],"Group reconciliation "+k)
                 require(sum(g[k] for g in report["by_mode"].values())==report["overall"][k],"Mode reconciliation "+k)
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
-        digest.update(json.dumps(dict(snapshot=snap,attribution=report),sort_keys=True,default=lambda x: asdict(x) if is_dataclass(x) else sorted(x) if isinstance(x,set) else str(x),allow_nan=False).encode())
-        return dict(attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+        digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
+        return dict(event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
     a=replay(True); b=replay(False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
