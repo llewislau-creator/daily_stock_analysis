@@ -40,3 +40,24 @@ class HistoricalFactorTests(unittest.TestCase):
         expected=deepcopy(r)
         r["factors"].clear()
         self.assertEqual(self.engine.evaluate("AAPL",self.t),expected)
+
+    def test_shared_preparation_and_invalidation(self):
+        from unittest.mock import patch
+        from src.services.ati_historical_factors import SharedDecisionContext
+        shared=SharedDecisionContext(self.c)
+        factors=HistoricalFactors(self.c,decision_context=shared)
+        strategy=HistoricalStrategy(self.c,decision_context=shared)
+        with patch("src.services.ati_historical_factors.prepare_history",wraps=prepare_history) as prepare:
+            expected=factors.evaluate("AAPL",self.t)
+            self.assertEqual(expected["status"],"research_only")
+            strategy.evaluate("AAPL",self.t)
+            self.assertEqual(prepare.call_count,1)
+            regime,sessions=shared.decision(self.t)
+            p=shared.prepare("AAPL",self.t,sessions,regime)
+            p["history"]["data"].clear()
+            self.assertEqual(factors.evaluate("AAPL",self.t),expected)
+            next_t=self.cal.session_close("2024-01-04")
+            factors.evaluate("AAPL",next_t)
+            self.assertEqual(prepare.call_count,2)
+            with self.assertRaises(ValueError):
+                shared.prepare("AAPL",self.t,sessions,regime)
