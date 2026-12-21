@@ -50,3 +50,23 @@ class AttributionTests(unittest.TestCase):
         r=self.report()
         self.assertEqual(r["exit_regime_matrix"]["BULL"]["BEAR"],1)
         self.assertEqual(r["exit_regime_matrix"]["BULL"]["HIGH_RISK"],0)
+    def test_quarantine_exclusion(self):
+        t=self.f.enter()
+        at=self.timeline[1]["as_of"]
+        self.f.e.quarantine(t["trade_id"],at,"DATA_QUARANTINE")
+        r=self.report()
+        self.assertEqual(r["quarantined_trades"],1)
+        self.assertEqual(r["overall"]["trades"],0)
+        self.assertEqual(r["quarantine_reasons"],{"DATA_QUARANTINE":1})
+    def test_cost_tampering(self):
+        self.f.e.close(self.f.enter()["trade_id"],self.f.x)
+        s=self.f.e.snapshot()
+        s["trades"][0]["commission"]+=D(1)
+        with self.assertRaisesRegex(ValueError,"Cost mismatch"):
+            attribute(self.bounds,self.timeline,s)
+    def test_mode_and_cost_conservation(self):
+        self.f.e.close(self.f.enter()["trade_id"],self.f.x)
+        r=self.report()
+        for k in ("trades","gross_pnl","net_pnl","commission","slippage","rounding","total_cost"):
+            self.assertEqual(sum(g[k] for g in r["groups"]),r["overall"][k])
+            self.assertEqual(sum(g[k] for g in r["by_mode"].values()),r["overall"][k])
