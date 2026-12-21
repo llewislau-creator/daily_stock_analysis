@@ -4,6 +4,7 @@ import json
 import time
 import resource
 from collections import Counter
+from datetime import date,timedelta
 from src.services.ati_snapshot_reader import build_manifest,VerifiedSnapshotContext
 from src.services.ati_historical_clock import historical_events,EventKind
 from src.services.ati_signal_replay import LOCKS
@@ -33,6 +34,7 @@ def historical_strategy_regression(*,single_mode=None,session_limit=None):
     require(len(symbols)==46 and len(events)==5020,"Historical coverage")
     if session_limit is not None:
         events=events[:session_limit*4]
+    replay_bounds=dict(BOUNDS,end=events[-1].session,end_exclusive=(date.fromisoformat(events[-1].session)+timedelta(days=1)).isoformat())
     regime=IncrementalRegime(context)
     timeline=[regime.advance(e.at) for e in events if e.kind==EventKind.SESSION_CLOSE]
     def replay(shadow,incremental):
@@ -63,7 +65,7 @@ def historical_strategy_regression(*,single_mode=None,session_limit=None):
         require(all(snap.get(k) is False for k in LOCKS),"Replay locks")
         stats=snap["replay"]["lifecycle"]["statistics"]
         require(sum(x["evaluations"] for x in stats.values())==len(events)//4*46*16,"Strategy coverage")
-        report=attribute(BOUNDS,timeline,snap["ledger"])
+        report=attribute(replay_bounds,timeline,snap["ledger"])
         candidates=snap["replay"]["lifecycle"]["candidates"]
         ids={c["candidate_id"]:c["status"] for c in candidates}
         require(len(ids)==len(candidates),"Duplicate candidate")
