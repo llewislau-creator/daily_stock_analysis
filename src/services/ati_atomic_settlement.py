@@ -6,11 +6,16 @@ from src.services.ati_strategy_trade_ledger import StrategyTradeLedger
 from src.services.ati_exit_execution import resolve_exit
 from src.services.ati_historical_clock import EventKind
 from src.services.ati_signal_replay import LOCKS
+from src.services.ati_incremental_factors import IncrementalFactors
+from src.services.ati_historical_factors import SharedDecisionContext
 
 class AtomicSettlement:
-    def __init__(self,context,*,quantity,incremental=False,audit_write_set=False,decision_context=None):
+    def __init__(self,context,*,quantity,incremental=False,audit_write_set=False,decision_context=None,shadow_factors=False):
         if type(quantity) is not int or not 1<=quantity<=2**53-1: raise ValueError("Invalid quantity")
+        if shadow_factors and decision_context is None:
+            decision_context=SharedDecisionContext(context)
         self._engine=HistoricalEntryExit(context,resolve_exits=True,decision_context=decision_context)
+        self._shadow=IncrementalFactors(context,decision_context=decision_context) if shadow_factors else None
         self._ledger=StrategyTradeLedger(context._bounds,context.manifest_id)
         self._quantity=quantity
         self._failed=False
@@ -43,6 +48,20 @@ class AtomicSettlement:
                 items=original._mode._items
                 memo[id(items)]=dict(items)
             engine=deepcopy(original,memo)
+            shadow=None
+            if self._shadow is not None:
+                staged_decision=engine._mode._replay._engine._decision
+                if event.kind==EventKind.STRATEGY_DECISION:
+                    shadow=deepcopy(self._shadow,memo)
+                else:
+                    # No factor update on non-decision events: stage bindings only.
+                    shadow=copy(self._shadow)
+                    shadow._reference=copy(self._shadow._reference)
+                    shadow._reference._decision=staged_decision
+                    shadow._reference._regime=staged_decision.regime
+                    shadow._reference._index=staged_decision.index
+                if shadow._reference._decision is not staged_decision:
+                    raise ValueError("Shared decision context identity")
             # Ledger methods replace records and copy an account before settlement.
             # Existing records/accounts are read-only during this transaction.
             ledger=copy(self._ledger)
@@ -55,6 +74,11 @@ class AtomicSettlement:
             opened=deepcopy(engine._open)
             candidates={cid:deepcopy(engine._mode._items[cid]) for cid in pending}
             observations=engine.step(event,symbols=symbols)
+            if shadow is not None and event.kind==EventKind.STRATEGY_DECISION:
+                for symbol in sorted(set(symbols)):
+                    factor=shadow.advance(symbol,event.at)
+                    if any(factor.get(k) is not False for k in LOCKS):
+                        raise ValueError("Shadow factor locks")
             from hashlib import sha256
             def trade_id(cid): return sha256(("trade-v1:"+cid).encode()).hexdigest()
             touched=set()
@@ -92,6 +116,7 @@ class AtomicSettlement:
             self._reconcile(engine,ledger,sorted(touched) if self._incremental else ledger._trades)
             self._last_write_set=tuple(sorted(touched))
             self._engine,self._ledger=engine,ledger
+            self._shadow=shadow
             return observations
         except Exception:
             self._failed=True
