@@ -34,6 +34,7 @@ def historical_regression():
     require(rows==reference==again,"full regime parity")
     h=digest(canonical(rows))
     require(h==digest(canonical(again)),"regime determinism")
+    require(h=="7d665dc00d5ea2cbbae477bef0a9bfd0abd9df764ba9defe5818aa0d4b20241d","accepted regime baseline")
     stats=analyze_transitions(b,rows)
     require(sum(v["sessions"] for v in stats["distribution"].values())==1255,"distribution")
     require(stats["observed_pairs"]+stats["excluded_pairs"]==1254,"transition conservation")
