@@ -10,6 +10,9 @@ from src.services.ati_signal_replay import LOCKS
 from src.services.ati_incremental_factors import IncrementalFactors
 from src.services.ati_atomic_settlement import AtomicSettlement
 from dataclasses import asdict,is_dataclass
+from src.services.ati_incremental_regime import IncrementalRegime
+from src.services.ati_strategy_attribution import attribute
+from decimal import Decimal,localcontext,Context
 
 BOUNDS=dict(start="2021-12-17",warmup="2020-12-17",end="2026-12-17",end_exclusive="2026-12-18")
 BASELINE="1cbff908b2df0c1dd84064f2e780e89aba76c4ac1422baae1c4f3bcd3adf7abc"
@@ -24,6 +27,8 @@ def historical_strategy_regression():
     symbols=sorted(set(context._snapshots)-{"SPY","QQQ","IWM","VIX"})
     events=tuple(historical_events(BOUNDS))
     require(len(symbols)==46 and len(events)==5020,"Historical coverage")
+    regime=IncrementalRegime(context)
+    timeline=[regime.advance(e.at) for e in events if e.kind==EventKind.SESSION_CLOSE]
     def replay(shadow):
         start=time.perf_counter()
         engine=AtomicSettlement(context,quantity=10)
@@ -46,10 +51,23 @@ def historical_strategy_regression():
         require(all(snap.get(k) is False for k in LOCKS),"Replay locks")
         stats=snap["replay"]["lifecycle"]["statistics"]
         require(sum(x["evaluations"] for x in stats.values())==923680,"Strategy coverage")
-        digest.update(json.dumps(snap,sort_keys=True,default=str,allow_nan=False).encode())
-        return dict(quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+        report=attribute(BOUNDS,timeline,snap["ledger"])
+        candidates=snap["replay"]["lifecycle"]["candidates"]
+        ids={c["candidate_id"]:c["status"] for c in candidates}
+        require(len(ids)==len(candidates),"Duplicate candidate")
+        trades=snap["ledger"]["trades"]
+        require(len({t["candidate_id"] for t in trades})==len(trades),"Duplicate trade candidate")
+        require({t["candidate_id"]:t["status"] for t in trades}=={k:v for k,v in ids.items() if v in ("OPEN","CLOSED","QUARANTINED")},"Lifecycle conservation")
+        require(len(trades)==sum(report[k] for k in ("open_trades","closed_trades","quarantined_trades")),"Trade conservation")
+        with localcontext(Context(prec=80)):
+            for k in ("trades","gross_pnl","net_pnl","commission","slippage","rounding","total_cost"):
+                require(sum(g[k] for g in report["groups"])==report["overall"][k],"Group reconciliation "+k)
+                require(sum(g[k] for g in report["by_mode"].values())==report["overall"][k],"Mode reconciliation "+k)
+        require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
+        digest.update(json.dumps(dict(snapshot=snap,attribution=report),sort_keys=True,default=lambda x: asdict(x) if is_dataclass(x) else sorted(x) if isinstance(x,set) else str(x),allow_nan=False).encode())
+        return dict(attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
     a=replay(True); b=replay(False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
     return dict(status="INCOMPLETE",manifest_id=BASELINE,replays=[a,b],peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        blockers=["Trade attribution integration","Full historical execution and performance verification"],**{k:False for k in LOCKS})
+        blockers=["Full historical execution and performance verification","Outstanding integration regression tests"],**{k:False for k in LOCKS})
