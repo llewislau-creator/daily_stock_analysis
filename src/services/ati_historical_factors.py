@@ -6,12 +6,12 @@ from src.services.ati_historical_regime import HistoricalRegime
 from src.services.ati_point_in_time import timestamp, completed_sessions
 from src.services.ati_stock_universe import select_symbols
 
-def prepare_history(context,symbol,stamp,sessions,regime):
+def prepare_history(context,symbol,stamp,sessions,regime,*,index=None):
     snap=context._snapshots.get(symbol)
     if snap is None: return dict(status="unavailable",reason="MISSING_SNAPSHOT")
     expected=[s.date().isoformat() for s in sessions]
     allowed=set(expected)
-    rows=[r for r in snap["rows"] if r["date"] in allowed]
+    rows=[r for r in snap["rows"] if r["date"] in allowed] if index is None or symbol not in index else [index[symbol][d] for d in expected[-252:] if d in index[symbol]]
     dates=[r["date"] for r in rows]
     if dates!=sorted(set(dates)) or len(rows)<200 or dates[-200:]!=expected[-200:]:
         return dict(status="unavailable",reason="HISTORY_GAP")
@@ -34,10 +34,20 @@ def prepare_history(context,symbol,stamp,sessions,regime):
         benchmarks[s]["quality"]["price_adjustment"]="forward"
     return dict(status="research_only",history=history,benchmarks=benchmarks)
 
+def build_row_index(context):
+    # Malformed ordering/duplicates retain the original prefix validation path.
+    result={}
+    for symbol,snap in context._snapshots.items():
+        rows=snap['rows']; dates=[r['date'] for r in rows]
+        if dates==sorted(set(dates)):
+            result[symbol]={r['date']:r for r in rows}
+    return result
+
 class HistoricalFactors:
     def __init__(self,context):
         self._regime=HistoricalRegime(context)
         self._context=context
+        self._index=build_row_index(context)
 
     def evaluate(self,symbol,as_of):
         select_symbols([symbol])
@@ -52,7 +62,7 @@ class HistoricalFactors:
             return dict(out,reason="NOT_DECISION_CLOSE")
         if regime["research_regime"] is None:
             return dict(out,reason="REGIME_UNAVAILABLE")
-        p=prepare_history(self._context,symbol,stamp,sessions,regime)
+        p=prepare_history(self._context,symbol,stamp,sessions,regime,index=self._index)
         if p["status"]!="research_only":
             return dict(out,reason=p["reason"])
         f=compute_factors(symbol,p["history"],now=stamp)
