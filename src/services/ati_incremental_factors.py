@@ -59,8 +59,9 @@ class IncrementalFactors:
             self._states.pop(symbol,None); self._last.pop(symbol,None)
             return ref
         engine=self._reference
-        regime=engine._regime.evaluate(stamp)
-        p=prepare_history(engine._context,symbol,stamp,completed_sessions(engine._regime._cal,engine._context._bounds,stamp),regime)
+        if engine._prepared is None or engine._prepared[:2]!=(symbol,stamp):
+            raise AssertionError("Prepared history identity")
+        p=engine._prepared[2]
         rows=p["history"]["data"]
         state=self._states.setdefault(symbol,RollingIndicators())
         previous=self._last.get(symbol)
