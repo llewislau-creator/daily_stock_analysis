@@ -85,7 +85,10 @@ def main():
     result=unittest.TextTestRunner(stream=stream,verbosity=2).run(unittest.defaultTestLoader.discover("tests/ati"))
     report={"schema_version":1,"unit":{"tests":result.testsRun,"failures":len(result.failures),"errors":len(result.errors),"skipped":len(result.skipped),"passed":result.wasSuccessful() and result.testsRun>0 and not result.skipped},"historical":{"status":"NOT_RUN"},"signal_eligible":False,"execution_eligible":False,"point_in_time_verified":False,"execution_price_verified":False}
     if args.historical and report["unit"]["passed"]:
-        try: report["historical"]={"status":"PASS",**historical()}
+        try:
+            from src.services.ati_regime_regression import historical_regression
+            report["historical"]={"status":"PASS",**historical()}
+            report["historical"]["regime"]={"status":"PASS",**historical_regression()}
         except Exception as exc: report["historical"]={"status":"FAIL","error":str(exc)}
     report["passed"]=report["unit"]["passed"] and (not args.historical or report["historical"]["status"]=="PASS")
     report["elapsed_seconds"]=round(time.perf_counter()-t,3)
