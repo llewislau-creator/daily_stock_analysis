@@ -110,14 +110,12 @@ class AtomicStressTests(unittest.TestCase):
         for event in events[:8]:
             e.step(event,symbols=("AAPL",) if event.kind.value=="STRATEGY_DECISION" else ())
             self.assertIs(e._shadow._reference._decision,e._engine._mode._replay._engine._decision)
+        for event in events[8:11]:
+            e.step(event)
         before=e.snapshot()
-        original=IncrementalFactors.advance
-        def fault(shadow,*args,**kwargs):
-            raise ValueError("Shadow parity fault")
-        with patch.object(IncrementalFactors,"advance",fault):
-            for event in events[8:11]:
-                e.step(event)
+        with patch.object(IncrementalFactors,"advance",side_effect=ValueError("Shadow parity fault")):
             with self.assertRaisesRegex(ValueError,"Shadow parity fault"):
                 e.step(events[11],symbols=("AAPL",))
         self.assertEqual(e.snapshot()["ledger"],before["ledger"])
+        self.assertEqual(e.snapshot()["replay"],before["replay"])
         self.assertTrue(e.snapshot()["failed"])
