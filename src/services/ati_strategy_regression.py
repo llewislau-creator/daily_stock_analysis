@@ -29,18 +29,20 @@ def historical_strategy_regression():
     require(len(symbols)==46 and len(events)==5020,"Historical coverage")
     regime=IncrementalRegime(context)
     timeline=[regime.advance(e.at) for e in events if e.kind==EventKind.SESSION_CLOSE]
-    def replay(shadow):
+    def replay(shadow,incremental):
         start=time.perf_counter()
-        engine=AtomicSettlement(context,quantity=10,incremental=shadow)
+        engine=AtomicSettlement(context,quantity=10,incremental=incremental)
         factors=IncrementalFactors(context) if shadow else None
         digest=hashlib.sha256(); counts=Counter(); timings=Counter()
         for e in events:
             decision=e.kind==EventKind.STRATEGY_DECISION
             if decision and factors is not None:
+                shadow_start=time.perf_counter()
                 for s in symbols:
                     r=factors.advance(s,e.at)
                     require(all(r.get(k) is False for k in LOCKS),"Factor locks")
                     counts["shadow:"+r["status"]]+=1
+                timings["shadow_factors"]+=time.perf_counter()-shadow_start
             event_start=time.perf_counter()
             observations=engine.step(e,symbols=symbols if decision else ())
             timings[e.kind.value]+=time.perf_counter()-event_start
@@ -70,7 +72,7 @@ def historical_strategy_regression():
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
         digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
         return dict(incremental=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
-    a=replay(True); b=replay(False)
+    a=replay(True,True); b=replay(False,False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
     return dict(status="INCOMPLETE",manifest_id=BASELINE,replays=[a,b],peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
