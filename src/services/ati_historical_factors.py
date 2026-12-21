@@ -43,27 +43,52 @@ def build_row_index(context):
             result[symbol]={r['date']:r for r in rows}
     return result
 
-class HistoricalFactors:
+class SharedDecisionContext:
+    """Job-local decision cache; callers receive isolated mutable results."""
     def __init__(self,context):
-        self._regime=HistoricalRegime(context)
+        self.context=context
+        self.regime=HistoricalRegime(context)
+        self.index=build_row_index(context)
+        self._stamp=None
+        self._sessions=()
+        self._history={}
+    def decision(self,as_of):
+        stamp=timestamp(as_of)
+        regime=self.regime.evaluate(stamp)
+        if stamp!=self._stamp:
+            self._sessions=tuple(completed_sessions(self.regime._cal,self.context._bounds,stamp))
+            self._history={}
+            self._stamp=stamp
+        return regime,self._sessions
+    def prepare(self,symbol,stamp,sessions,regime):
+        if stamp!=self._stamp or tuple(sessions)!=self._sessions:
+            raise ValueError("Decision context mismatch")
+        if symbol not in self._history:
+            self._history[symbol]=prepare_history(self.context,symbol,stamp,sessions,regime,index=self.index)
+        return deepcopy(self._history[symbol])
+
+class HistoricalFactors:
+    def __init__(self,context,*,decision_context=None):
+        self._decision=decision_context or SharedDecisionContext(context)
+        if self._decision.context is not context: raise ValueError('Snapshot context mismatch')
+        self._regime=self._decision.regime
         self._context=context
-        self._index=build_row_index(context)
+        self._index=self._decision.index
         self._prepared=None
 
     def evaluate(self,symbol,as_of):
         select_symbols([symbol])
         stamp=timestamp(as_of)
-        regime=self._regime.evaluate(stamp)
+        regime,sessions=self._decision.decision(stamp)
         out=dict(symbol=symbol,as_of=stamp.isoformat(),manifest_id=self._context.manifest_id,
             status="unavailable",factors=None,relative_strength=None,signal_eligible=False,
             execution_eligible=False,point_in_time_verified=False,execution_price_verified=False)
         cal=self._regime._cal
-        sessions=completed_sessions(cal,self._context._bounds,stamp)
         if not sessions or not regime["decision_session"] or stamp!=cal.session_close(sessions[-1]):
             return dict(out,reason="NOT_DECISION_CLOSE")
         if regime["research_regime"] is None:
             return dict(out,reason="REGIME_UNAVAILABLE")
-        p=prepare_history(self._context,symbol,stamp,sessions,regime,index=self._index)
+        p=self._decision.prepare(symbol,stamp,sessions,regime)
         self._prepared=(symbol,stamp,deepcopy(p))
         if p["status"]!="research_only":
             return dict(out,reason=p["reason"])
