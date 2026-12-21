@@ -40,9 +40,9 @@ class RollingIndicators:
 
 class IncrementalFactors:
     """Sequential close cursor; reference quality gate remains authoritative."""
-    def __init__(self,context):
+    def __init__(self,context,*,decision_context=None):
         from src.services.ati_historical_factors import HistoricalFactors
-        self._reference=HistoricalFactors(context)
+        self._reference=HistoricalFactors(context,decision_context=decision_context)
         self._states={}
         self._last={}
         self._stamp=None
