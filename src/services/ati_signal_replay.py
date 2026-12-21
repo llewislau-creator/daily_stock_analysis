@@ -9,8 +9,8 @@ STATES=("NO_SETUP","FORMING","READY","TRIGGERED")
 LOCKS=("signal_eligible","execution_eligible","point_in_time_verified","execution_price_verified")
 
 class SignalReplay:
-    def __init__(self,context):
-        self._engine=HistoricalStrategy(context)
+    def __init__(self,context,*,decision_context=None):
+        self._engine=HistoricalStrategy(context,decision_context=decision_context)
         self._manifest=context.manifest_id
         b=context._bounds
         cal=calendar(b)
