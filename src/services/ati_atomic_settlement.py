@@ -8,9 +8,9 @@ from src.services.ati_historical_clock import EventKind
 from src.services.ati_signal_replay import LOCKS
 
 class AtomicSettlement:
-    def __init__(self,context,*,quantity,incremental=False,audit_write_set=False):
+    def __init__(self,context,*,quantity,incremental=False,audit_write_set=False,decision_context=None):
         if type(quantity) is not int or not 1<=quantity<=2**53-1: raise ValueError("Invalid quantity")
-        self._engine=HistoricalEntryExit(context,resolve_exits=True)
+        self._engine=HistoricalEntryExit(context,resolve_exits=True,decision_context=decision_context)
         self._ledger=StrategyTradeLedger(context._bounds,context.manifest_id)
         self._quantity=quantity
         self._failed=False
