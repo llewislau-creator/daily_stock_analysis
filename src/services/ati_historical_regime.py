@@ -1,5 +1,6 @@
 """Historical research regime on pinned snapshots, not vendor PIT certification."""
 from math import fsum
+from copy import deepcopy
 from src.services.ati_snapshot_reader import VerifiedSnapshotContext, day
 from src.services.ati_point_in_time import calendar, timestamp, completed_sessions
 from src.services.ati_corporate_actions import _audit_aligned
@@ -32,8 +33,12 @@ class HistoricalRegime:
             raise ValueError("Verified snapshot context required")
         self._context=context
         self._cal=calendar(context._bounds)
+        self._cached_stamp=None
+        self._cached_result=None
     def evaluate(self,as_of):
         stamp=timestamp(as_of)
+        if stamp==self._cached_stamp:
+            return deepcopy(self._cached_result)
         b=self._context._bounds
         local=stamp.tz_convert("America/New_York").date()
         if not day(b["start"])<=local<=day(b["end"]):
@@ -52,4 +57,6 @@ class HistoricalRegime:
         result.update(as_of=stamp.isoformat(),manifest_id=self._context.manifest_id,
             benchmarks=snapshots,decision_session=bool(expected and expected[-1]==local.isoformat()),
             point_in_time_verified=False,execution_eligible=False,execution_price_verified=False)
+        self._cached_result=deepcopy(result)
+        self._cached_stamp=stamp
         return result
