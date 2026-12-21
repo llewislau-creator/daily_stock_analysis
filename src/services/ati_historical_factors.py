@@ -10,7 +10,7 @@ def prepare_history(context,symbol,stamp,sessions,regime,*,index=None):
     snap=context._snapshots.get(symbol)
     if snap is None: return dict(status="unavailable",reason="MISSING_SNAPSHOT")
     expected=[s.date().isoformat() for s in sessions]
-    allowed=set(expected)
+    allowed=set(expected) if index is None or symbol not in index else None
     rows=[r for r in snap["rows"] if r["date"] in allowed] if index is None or symbol not in index else [index[symbol][d] for d in expected[-252:] if d in index[symbol]]
     dates=[r["date"] for r in rows]
     if dates!=sorted(set(dates)) or len(rows)<200 or dates[-200:]!=expected[-200:]:
@@ -48,6 +48,7 @@ class HistoricalFactors:
         self._regime=HistoricalRegime(context)
         self._context=context
         self._index=build_row_index(context)
+        self._prepared=None
 
     def evaluate(self,symbol,as_of):
         select_symbols([symbol])
@@ -63,6 +64,7 @@ class HistoricalFactors:
         if regime["research_regime"] is None:
             return dict(out,reason="REGIME_UNAVAILABLE")
         p=prepare_history(self._context,symbol,stamp,sessions,regime,index=self._index)
+        self._prepared=(symbol,stamp,deepcopy(p))
         if p["status"]!="research_only":
             return dict(out,reason=p["reason"])
         f=compute_factors(symbol,p["history"],now=stamp)
