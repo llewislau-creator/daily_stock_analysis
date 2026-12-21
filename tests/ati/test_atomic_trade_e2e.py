@@ -1,0 +1,84 @@
+import unittest
+from unittest.mock import patch
+from decimal import Decimal
+from hashlib import sha256
+import json
+from test_incremental_regime import fixture
+from src.services.ati_atomic_settlement import AtomicSettlement
+from src.services.ati_historical_clock import historical_events
+from src.services.ati_strategy_trade_ledger import StrategyTradeLedger
+from src.services.ati_signal_replay import LOCKS
+from src.services.ati_strategy_engine import STRATEGIES
+from src.services.ati_historical_entry_exit import HistoricalEntryExit
+
+class AtomicTradeE2ETests(unittest.TestCase):
+    def setup_trade(self,*,collision=False,gap=False,dividend=False,multiple=False):
+        c,_=fixture()
+        rows=c._snapshots["SPY"]["rows"]
+        by={r["date"]:r for r in rows}
+        p=by["2024-01-03"]["Open"]
+        if collision:
+            by["2024-01-03"].update(Low=p-5,High=p+10)
+        if gap:
+            by["2024-01-04"].update(Open=p-7,Low=p-8,High=p-6,Close=p-7,**{"Adj Close":p-7})
+        if dividend: by["2024-01-03"]["Dividends"]=1
+        e=AtomicSettlement(c,quantity=10)
+        events=tuple(historical_events(c._bounds))
+        for event in events[:4]: e.step(event)
+        for strategy in STRATEGIES[:2 if multiple else 1]:
+            stamp=events[3].at
+            identity=[c.manifest_id,"SPY",strategy,"short_term",stamp]
+            cid=sha256(json.dumps(identity,separators=(",",":")).encode()).hexdigest()
+            item=dict(candidate_id=cid,symbol="SPY",strategy=strategy,mode="short_term",decision_at=stamp,updated_at=stamp,status="PENDING",research_regime="BULL",levels=dict(entry_low=p-1,entry_high=p+1,stop_loss=p-4,target1=p+8,target2=p+12,price_adjustment="forward"),reason=None,**{k:False for k in LOCKS})
+            mode=e._engine._mode
+            mode._items[cid]=item
+            mode._active[("SPY",strategy,"short_term")]=cid
+            q=e._engine._gate.convert(item)
+            self.assertEqual(q["status"],"research_only")
+            e._engine._pending[cid]=q
+        return e,events
+    def test_stop_first(self):
+        e,events=self.setup_trade(collision=True)
+        for event in events[4:6]: e.step(event)
+        t=e.snapshot()["ledger"]["trades"][0]
+        self.assertEqual(t["status"],"CLOSED")
+        self.assertEqual(t["exit_reason"],"STOP_FIRST_COLLISION")
+        self.assertEqual(t["net_pnl"],t["gross_pnl"]-t["total_cost"])
+    def test_gap_confirmation(self):
+        e,events=self.setup_trade(gap=True)
+        for event in events[4:9]: e.step(event)
+        self.assertEqual(e.snapshot()["ledger"]["trades"][0]["status"],"OPEN")
+        e.step(events[9])
+        t=e.snapshot()["ledger"]["trades"][0]
+        self.assertEqual(t["exit_reason"],"GAP_STOP")
+        self.assertEqual(t["exit"].at,events[8].at)
+        self.assertEqual(t["confirmed_at"],events[9].at)
+    def test_quarantine(self):
+        e,events=self.setup_trade(dividend=True)
+        for event in events[4:6]: e.step(event)
+        t=e.snapshot()["ledger"]["trades"][0]
+        self.assertEqual(t["status"],"QUARANTINED")
+        self.assertNotIn("net_pnl",t)
+        self.assertIsNone(t["exit"])
+    def test_multi_trade_rollback(self):
+        e,events=self.setup_trade(multiple=True)
+        before=e.snapshot()
+        original=StrategyTradeLedger.enter
+        def enter(ledger,*args,**kwargs):
+            if ledger._trades: raise ValueError("Second trade fault")
+            return original(ledger,*args,**kwargs)
+        with patch.object(StrategyTradeLedger,"enter",enter):
+            with self.assertRaisesRegex(ValueError,"Second trade fault"): e.step(events[4])
+        self.assertEqual(e.snapshot()["ledger"],before["ledger"])
+        self.assertEqual(e.snapshot()["replay"],before["replay"])
+    def test_entry_tampering(self):
+        e,events=self.setup_trade()
+        original=HistoricalEntryExit.step
+        def step(engine,*args,**kwargs):
+            out=original(engine,*args,**kwargs)
+            for o in out:
+                if o["status"]=="OPEN": o["reference_price"]="1"
+            return out
+        with patch.object(HistoricalEntryExit,"step",step):
+            with self.assertRaisesRegex(ValueError,"Entry evidence mismatch"): e.step(events[4])
+        self.assertEqual(e.snapshot()["ledger"]["trades"],[])
