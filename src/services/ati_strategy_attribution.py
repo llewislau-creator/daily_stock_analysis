@@ -14,6 +14,7 @@ def summarize(rows,minimum):
     profit=sum((max(D(0),r["net_pnl"]) for r in rows),D(0))
     loss=sum((max(D(0),-r["net_pnl"]) for r in rows),D(0))
     return dict(trades=n,wins=wins,losses=losses,breakeven=n-wins-losses,
+        commission=sum((r["commission"] for r in rows),D(0)),slippage=sum((r["slippage"] for r in rows),D(0)),rounding=sum((r["rounding"] for r in rows),D(0)),total_cost=sum((r["total_cost"] for r in rows),D(0)),
         sample_status="EMPTY" if not n else "INSUFFICIENT" if n<minimum else "DESCRIPTIVE",
         win_rate=D(wins)/n if n else None,
         gross_pnl=sum((r["gross_pnl"] for r in rows),D(0)),net_pnl=net,
@@ -36,20 +37,28 @@ def attribute(bounds,timeline,snapshot,*,minimum_sample=30):
         elif e.kind==EventKind.SESSION_CLOSE: previous=closes[e.at]; visible[e.at]=previous
     groups={(s,m,l):[] for s in STRATEGIES for m in MODES for l in LABELS[:-1]}
     matrix={l:{x:0 for x in LABELS} for l in LABELS[:-1]}
-    seen=set(); open_count=0; closed=[]; records=[]
+    seen=set(); quarantined=[]; open_count=0; closed=[]; records=[]
     with localcontext(Context(prec=80)):
         for t in snapshot["trades"]:
             tid=t["trade_id"]; key=(t["strategy"],t["mode"],t["entry_regime"])
             if tid in seen or t["manifest_id"]!=meta["manifest_id"] or any(t.get(k) is not False for k in LOCKS) or key not in groups or key[2] not in ("STRONG_BULL","BULL","NEUTRAL"): raise ValueError("Invalid trade attribution")
             seen.add(tid)
             if decision[t["entry"].at]!=key[2]: raise ValueError("Entry regime mismatch")
+            if t["status"]=="QUARANTINED":
+                if t["exit"] is not None or "net_pnl" in t or not t.get("quarantine_reason") or t["quarantine_at"] not in closes or t["quarantine_at"]<=t["entry"].at: raise ValueError("Invalid quarantine")
+                quarantined.append(t); continue
             if t["status"]=="OPEN": open_count+=1; continue
             if t["status"]!="CLOSED": raise ValueError("Invalid trade status")
             for k in ("gross_pnl","net_pnl","total_cost","r_multiple","initial_risk"):
                 if type(t[k]) is not D or not t[k].is_finite(): raise ValueError("Invalid metric")
             if t["initial_risk"]<=0 or t["gross_pnl"]-t["total_cost"]!=t["net_pnl"] or t["net_pnl"]/t["initial_risk"]!=t["r_multiple"] or type(t["holding_sessions"]) is not int or t["holding_sessions"]<1 or t["exit"].at<=t["entry"].at: raise ValueError("Invalid reconciliation")
+            buy,sell=t["entry"],t["exit"]
+            if buy.side!="BUY" or sell.side!="SELL" or buy.quantity!=sell.quantity or buy.symbol!=sell.symbol or buy.symbol!=t["symbol"]: raise ValueError("Fill identity mismatch")
+            for k,field in (("commission","commission"),("slippage","slippage_cost"),("rounding","rounding_adjustment"),("total_cost","total_cost")):
+                if t[k]!=getattr(buy,field)+getattr(sell,field): raise ValueError("Cost mismatch")
+            if t["gross_pnl"]!=sell.reference_notional-buy.reference_notional or t["net_pnl"]!=buy.cash_flow+sell.cash_flow or t["total_cost"]!=t["commission"]+t["slippage"]+t["rounding"]: raise ValueError("Cash reconciliation")
             label=visible[t["exit"].at]
             matrix[key[2]][label]+=1
             groups[key].append(t); closed.append(t)
             records.append(dict(trade_id=tid,entry_regime=key[2],exit_regime=label,exit_regime_basis="last_observable_close_at_exit_event"))
-        return dict(manifest_id=meta["manifest_id"],minimum_sample=minimum_sample,accounting_scope="independent_trade_accounts",open_trades=open_count,closed_trades=len(closed),overall=summarize(closed,minimum_sample),groups=[dict(strategy=s,mode=m,entry_regime=l,**summarize(rows,minimum_sample)) for (s,m,l),rows in groups.items()],exit_regime_matrix=matrix,attribution=records,**{k:False for k in LOCKS})
+        return dict(manifest_id=meta["manifest_id"],minimum_sample=minimum_sample,accounting_scope="independent_trade_accounts",open_trades=open_count,quarantined_trades=len(quarantined),quarantine_reasons=dict(Counter(t["quarantine_reason"] for t in quarantined)),closed_trades=len(closed),by_mode={m:summarize([t for t in closed if t["mode"]==m],minimum_sample) for m in MODES},overall=summarize(closed,minimum_sample),groups=[dict(strategy=s,mode=m,entry_regime=l,**summarize(rows,minimum_sample)) for (s,m,l),rows in groups.items()],exit_regime_matrix=matrix,attribution=records,**{k:False for k in LOCKS})
