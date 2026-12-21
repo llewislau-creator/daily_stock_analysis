@@ -140,3 +140,27 @@ class AtomicTradeE2ETests(unittest.TestCase):
         e.step(events[6])
         self.assertEqual(e._last_write_set,())
         self.assertEqual(e.reconcile_all(),1)
+
+    def test_independent_write_set_audit(self):
+        e,events=self.setup_trade(profit=True,multiple=True)
+        e._incremental=True
+        e._audit_write_set=True
+        for event in events[4:10]: e.step(event)
+        self.assertEqual(e.reconcile_all(),2)
+
+    def test_untracked_account_insertion_rejected(self):
+        e,events=self.setup_trade()
+        e._incremental=True
+        e._audit_write_set=True
+        before=e.snapshot()
+        original=StrategyTradeLedger.enter
+        def enter(ledger,*args,**kwargs):
+            t=original(ledger,*args,**kwargs)
+            ledger._accounts["untracked"]=ledger._accounts[t["trade_id"]]
+            return t
+        with patch.object(StrategyTradeLedger,"enter",enter):
+            with self.assertRaisesRegex(ValueError,"Write set mismatch"):
+                e.step(events[4])
+        self.assertEqual(e.snapshot()["ledger"],before["ledger"])
+        self.assertEqual(e.snapshot()["replay"],before["replay"])
+        self.assertTrue(e.snapshot()["failed"])
