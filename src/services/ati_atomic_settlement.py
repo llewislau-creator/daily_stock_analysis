@@ -22,7 +22,7 @@ class AtomicSettlement:
             original=self._engine
             memo={id(original._rows):original._rows,id(original._calendar):original._calendar,id(original._gate):original._gate}
             # Snapshot context is immutable and contains mapping proxies.
-            context=original._gate._context
+            context=original._gate._c
             memo[id(context)]=context
             engine=deepcopy(original,memo)
             ledger=deepcopy(self._ledger)
@@ -57,8 +57,8 @@ class AtomicSettlement:
                 if engine._mode._items[t["candidate_id"]]["status"]!=t["status"]: raise ValueError("Lifecycle mismatch")
                 account=ledger._accounts[t["trade_id"]]
                 if t["status"]=="CLOSED":
-                    if account.positions() or account.realized_pnl!=t["net_pnl"]: raise ValueError("Financial mismatch")
-                elif len(account.positions())!=1: raise ValueError("Missing holding")
+                    if account.positions() or account.realized_pnl!=t["net_pnl"] or account.cash!=Decimal("100000.00")+t["net_pnl"]: raise ValueError("Financial mismatch")
+                elif len(account.positions())!=1 or account.positions()[0].quantity!=t["entry"].quantity or account.cash!=Decimal("100000.00")+t["entry"].cash_flow: raise ValueError("Holding reconciliation")
             self._engine,self._ledger=engine,ledger
             return observations
         except Exception:
