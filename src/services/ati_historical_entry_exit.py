@@ -10,14 +10,14 @@ from src.services.ati_historical_clock import historical_events,EventKind
 from src.services.ati_signal_replay import LOCKS
 
 class HistoricalEntryExit:
-    def __init__(self,context,*,resolve_exits=False):
+    def __init__(self,context,*,resolve_exits=False,decision_context=None):
         self._resolve_exits=resolve_exits
         self._exits={}
         self._provisional={}
         self._holding_reviews={}
         self._calendar=calendar(context._bounds)
         self._tainted=set()
-        self._mode=ModeBacktest(context)
+        self._mode=ModeBacktest(context,decision_context=decision_context)
         self._gate=PriceConversionGate(context)
         self._events=tuple(historical_events(context._bounds))
         self._cursor=0
