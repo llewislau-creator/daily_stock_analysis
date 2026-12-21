@@ -12,13 +12,15 @@ from src.services.ati_strategy_engine import STRATEGIES
 from src.services.ati_historical_entry_exit import HistoricalEntryExit
 
 class AtomicTradeE2ETests(unittest.TestCase):
-    def setup_trade(self,*,collision=False,gap=False,dividend=False,multiple=False):
+    def setup_trade(self,*,collision=False,profit=False,gap=False,dividend=False,multiple=False):
         c,_=fixture()
         rows=c._snapshots["SPY"]["rows"]
         by={r["date"]:r for r in rows}
         p=by["2024-01-03"]["Open"]
         if collision:
             by["2024-01-03"].update(Low=p-5,High=p+10)
+        if profit:
+            by["2024-01-03"]["High"]=p+10
         if gap:
             by["2024-01-04"].update(Open=p-7,Low=p-8,High=p-6,Close=p-7,**{"Adj Close":p-7})
         if dividend: by["2024-01-03"]["Dividends"]=1
@@ -82,3 +84,27 @@ class AtomicTradeE2ETests(unittest.TestCase):
         with patch.object(HistoricalEntryExit,"step",step):
             with self.assertRaisesRegex(ValueError,"Entry evidence mismatch"): e.step(events[4])
         self.assertEqual(e.snapshot()["ledger"]["trades"],[])
+    def test_profit_target(self):
+        e,events=self.setup_trade(profit=True)
+        for event in events[4:6]: e.step(event)
+        t=e.snapshot()["ledger"]["trades"][0]
+        self.assertEqual(t["status"],"CLOSED")
+        self.assertEqual(t["exit_reason"],"PROFIT_TARGET")
+        self.assertEqual(t["exit"].reference_price,Decimal(t["levels"]["target1"]))
+        self.assertEqual(t["net_pnl"],t["gross_pnl"]-t["total_cost"])
+        self.assertGreater(t["net_pnl"],0)
+    def test_exit_evidence_tampering(self):
+        e,events=self.setup_trade(profit=True)
+        e.step(events[4])
+        before=e.snapshot()
+        original=HistoricalEntryExit.step
+        def step(engine,*args,**kwargs):
+            out=original(engine,*args,**kwargs)
+            for o in out:
+                if o["status"]=="CLOSED":
+                    engine._exits[o["candidate_id"]]["reference_price"]="1"
+            return out
+        with patch.object(HistoricalEntryExit,"step",step):
+            with self.assertRaisesRegex(ValueError,"Exit evidence mismatch"): e.step(events[5])
+        self.assertEqual(e.snapshot()["ledger"],before["ledger"])
+        self.assertEqual(e.snapshot()["replay"],before["replay"])
