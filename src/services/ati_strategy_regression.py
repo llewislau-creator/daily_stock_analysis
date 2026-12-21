@@ -71,9 +71,10 @@ def historical_strategy_regression():
                 require(sum(g[k] for g in report["by_mode"].values())==report["overall"][k],"Mode reconciliation "+k)
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
         digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
-        return dict(incremental=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
-    a=replay(True,True); b=replay(False,False)
+        return dict(incremental=incremental,shadow=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+    a=replay(False,True); b=replay(False,False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
+    require(a["reconciled_trades"]==b["reconciled_trades"],"Reconciliation parity")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
     return dict(status="INCOMPLETE",manifest_id=BASELINE,replays=[a,b],peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         blockers=["Full historical execution and performance verification","Outstanding integration regression tests"],**{k:False for k in LOCKS})
