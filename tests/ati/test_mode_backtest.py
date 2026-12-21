@@ -1,12 +1,12 @@
 import unittest
 from unittest.mock import patch
-from test_signal_replay import SignalReplayTests
+import test_signal_replay
 from src.services.ati_mode_backtest import ModeBacktest
 from src.services.ati_signal_replay import LOCKS
 
 class ModeBacktestTests(unittest.TestCase):
     def setUp(self):
-        self.fixture=SignalReplayTests()
+        self.fixture=test_signal_replay.SignalReplayTests()
         self.fixture.setUp()
         self.e=ModeBacktest(self.fixture.c)
         self.days=self.fixture.days
