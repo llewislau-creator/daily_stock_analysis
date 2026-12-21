@@ -1,5 +1,6 @@
 """Read-only five-year ATI regression and JSON acceptance report."""
 import argparse
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -79,6 +80,9 @@ def historical():
     require(build_manifest(b)==mf and read_manifest(mf)==sn,"snapshot integrity")
     return {"manifest_id":mf["manifest_id"],"per_replay":a[0],"replays":2,"quote_sha256":a[1]}
 
+def _unsupported(x):
+    raise TypeError(type(x).__name__)
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--historical",action="store_true"); p.add_argument("--strategy-historical",action="store_true"); args=p.parse_args()
     t=time.perf_counter(); stream=io.StringIO()
@@ -99,7 +103,7 @@ def main():
     report["passed"]=report["unit"]["passed"] and (not args.historical or report["historical"]["status"]=="PASS")
     report["passed"]=report["passed"] and (not args.strategy_historical or report["strategy_historical"]["status"]=="PASS")
     report["elapsed_seconds"]=round(time.perf_counter()-t,3)
-    print(stream.getvalue()); print(json.dumps(report,sort_keys=True,allow_nan=False))
+    print(stream.getvalue()); print(json.dumps(report,sort_keys=True,allow_nan=False,default=lambda x: str(x) if isinstance(x,Decimal) else _unsupported(x)))
     return 0 if report["passed"] else 1
 
 if __name__=="__main__":
