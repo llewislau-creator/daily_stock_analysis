@@ -50,10 +50,12 @@ class StrategyTradeLedger:
         self._trades[tid]=trade; self._accounts[tid]=account; self._last=e.sequence
         return deepcopy(trade)
 
-    def close(self,trade_id,observation):
+    def close(self,trade_id,observation,*,confirmed_at=None):
         old=self._trades[trade_id]
         if old["status"]!="OPEN": raise ValueError("Already closed")
-        e=self._event(observation["at"])
+        e=self._events[observation["at"]]
+        confirmation=self._event(confirmed_at or e.at)
+        if confirmation.session!=e.session or confirmation.sequence<e.sequence: raise ValueError("Invalid confirmation")
         buy=old["entry"]
         if e.session!=observation["session"] or e.at<=buy.at: raise ValueError("Invalid exit time")
         if observation["reason"] not in ("GAP_STOP","GAP_TARGET","STOP_LOSS","STOP_FIRST_COLLISION","PROFIT_TARGET"): raise ValueError("Invalid exit reason")
@@ -66,9 +68,16 @@ class StrategyTradeLedger:
             costs=buy.total_cost+sell.total_cost
             net=settled.realized_pnl
             if net!=gross-costs or account.positions(): raise ValueError("Settlement reconciliation")
-            trade=dict(old,status="CLOSED",exit=sell,exit_reason=observation["reason"],gross_pnl=gross,net_pnl=net,commission=buy.commission+sell.commission,slippage=buy.slippage_cost+sell.slippage_cost,rounding=buy.rounding_adjustment+sell.rounding_adjustment,total_cost=costs,r_multiple=net/old["initial_risk"],holding_sessions=self._sessions[e.session]-self._sessions[buy.session]+1)
-        self._trades[trade_id]=trade; self._accounts[trade_id]=account; self._last=e.sequence
+            trade=dict(old,status="CLOSED",confirmed_at=confirmation.at,exit=sell,exit_reason=observation["reason"],gross_pnl=gross,net_pnl=net,commission=buy.commission+sell.commission,slippage=buy.slippage_cost+sell.slippage_cost,rounding=buy.rounding_adjustment+sell.rounding_adjustment,total_cost=costs,r_multiple=net/old["initial_risk"],holding_sessions=self._sessions[e.session]-self._sessions[buy.session]+1)
+        self._trades[trade_id]=trade; self._accounts[trade_id]=account; self._last=confirmation.sequence
         return deepcopy(trade)
+
+    def quarantine(self,trade_id,at,reason):
+        e=self._event(at)
+        old=self._trades[trade_id]
+        if old["status"]!="OPEN" or not reason: raise ValueError("Invalid quarantine")
+        self._trades[trade_id]=dict(old,status="QUARANTINED",quarantine_at=at,quarantine_reason=reason)
+        self._last=e.sequence
 
     def snapshot(self):
         return deepcopy(dict(manifest_id=self._manifest,trades=list(self._trades.values()),accounting_scope="independent_trade_accounts",**{k:False for k in LOCKS}))
