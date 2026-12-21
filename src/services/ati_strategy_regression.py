@@ -20,13 +20,19 @@ BASELINE="1cbff908b2df0c1dd84064f2e780e89aba76c4ac1422baae1c4f3bcd3adf7abc"
 def require(ok,message):
     if not ok: raise AssertionError(message)
 
-def historical_strategy_regression(*,single_mode=None):
+def historical_strategy_regression(*,single_mode=None,session_limit=None):
+    require(session_limit is None or (type(session_limit) is int and session_limit in (5,20,60)), 'Invalid pilot size')
+    require(session_limit is None or type(single_mode) is bool, 'Pilot requires single mode')
+    process_start=time.perf_counter()
+    cpu_start=time.process_time()
     manifest=build_manifest(BOUNDS)
     require(manifest["manifest_id"]==BASELINE,"Manifest mismatch")
     context=VerifiedSnapshotContext(manifest)
     symbols=sorted(set(context._snapshots)-{"SPY","QQQ","IWM","VIX"})
     events=tuple(historical_events(BOUNDS))
     require(len(symbols)==46 and len(events)==5020,"Historical coverage")
+    if session_limit is not None:
+        events=events[:session_limit*4]
     regime=IncrementalRegime(context)
     timeline=[regime.advance(e.at) for e in events if e.kind==EventKind.SESSION_CLOSE]
     def replay(shadow,incremental):
@@ -53,10 +59,10 @@ def historical_strategy_regression(*,single_mode=None):
         reconciled=engine.reconcile_all()
         snap=engine.snapshot()
         require(reconciled==len(snap['ledger']['trades']),'Final reconciliation coverage')
-        require(not snap["failed"] and snap["replay"]["events_processed"]==5020,"Event coverage")
+        require(not snap["failed"] and snap["replay"]["events_processed"]==len(events),"Event coverage")
         require(all(snap.get(k) is False for k in LOCKS),"Replay locks")
         stats=snap["replay"]["lifecycle"]["statistics"]
-        require(sum(x["evaluations"] for x in stats.values())==923680,"Strategy coverage")
+        require(sum(x["evaluations"] for x in stats.values())==len(events)//4*46*16,"Strategy coverage")
         report=attribute(BOUNDS,timeline,snap["ledger"])
         candidates=snap["replay"]["lifecycle"]["candidates"]
         ids={c["candidate_id"]:c["status"] for c in candidates}
@@ -71,7 +77,7 @@ def historical_strategy_regression(*,single_mode=None):
                 require(sum(g[k] for g in report["by_mode"].values())==report["overall"][k],"Mode reconciliation "+k)
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
         digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
-        return dict(incremental=incremental,shadow=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+        return dict(manifest_id=BASELINE,sessions=len(events)//4,events=len(events),evaluations=len(events)//4*46*16,cpu_seconds=time.process_time()-cpu_start,process_elapsed_seconds=time.perf_counter()-process_start,incremental=incremental,shadow=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
     if single_mode is not None:
         require(type(single_mode) is bool,'Invalid benchmark mode')
         result=replay(False,single_mode)
@@ -88,5 +94,6 @@ if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("--mode",required=True,choices=("reference","optimized"))
+    parser.add_argument("--sessions",type=int,choices=(5,20,60))
     args=parser.parse_args()
-    print(canonical_replay(historical_strategy_regression(single_mode=args.mode=="optimized")).decode())
+    print(canonical_replay(historical_strategy_regression(single_mode=args.mode=="optimized",session_limit=args.sessions)).decode())
