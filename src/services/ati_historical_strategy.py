@@ -1,5 +1,5 @@
 """Historical strategy adapter; adjusted research levels are not execution prices."""
-from src.services.ati_historical_factors import prepare_history
+from src.services.ati_historical_factors import prepare_history,build_row_index
 from src.services.ati_historical_regime import HistoricalRegime
 from src.services.ati_point_in_time import timestamp, completed_sessions
 from src.services.ati_trade_setup import evaluate_trade_setups
@@ -9,6 +9,7 @@ class HistoricalStrategy:
     def __init__(self,context):
         self._regime=HistoricalRegime(context)
         self._context=context
+        self._index=build_row_index(context)
 
     def evaluate(self,symbol,as_of):
         select_symbols([symbol])
@@ -24,7 +25,7 @@ class HistoricalStrategy:
             return dict(out,reason="NOT_DECISION_CLOSE")
         if regime["research_regime"] is None:
             return dict(out,reason="REGIME_UNAVAILABLE")
-        prepared=prepare_history(self._context,symbol,stamp,sessions,regime)
+        prepared=prepare_history(self._context,symbol,stamp,sessions,regime,index=self._index)
         if prepared["status"]!="research_only":
             return dict(out,reason=prepared["reason"])
         history=prepared["history"]
