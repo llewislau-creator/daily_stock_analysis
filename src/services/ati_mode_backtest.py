@@ -59,7 +59,7 @@ class ModeBacktest:
         if self._failed: raise RuntimeError("Replay failed")
         stamp=timestamp(as_of)
         old=self._items[candidate_id]
-        allowed={"PENDING":("OPEN","CANCELLED","REJECTED","EXPIRED"),"OPEN":("CLOSED",)}
+        allowed={"PENDING":("OPEN","CANCELLED","REJECTED","EXPIRED"),"OPEN":("CLOSED","QUARANTINED")}
         if status not in allowed.get(old["status"],()) or stamp<timestamp(old["updated_at"]) or (self._stamp is not None and stamp<self._stamp):
             raise ValueError("Invalid lifecycle transition")
         if status=="OPEN" and stamp<=timestamp(old["decision_at"]): raise ValueError("Same-close entry")
