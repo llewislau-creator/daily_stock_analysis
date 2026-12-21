@@ -20,7 +20,7 @@ BASELINE="1cbff908b2df0c1dd84064f2e780e89aba76c4ac1422baae1c4f3bcd3adf7abc"
 def require(ok,message):
     if not ok: raise AssertionError(message)
 
-def historical_strategy_regression():
+def historical_strategy_regression(*,single_mode=None):
     manifest=build_manifest(BOUNDS)
     require(manifest["manifest_id"]==BASELINE,"Manifest mismatch")
     context=VerifiedSnapshotContext(manifest)
@@ -72,9 +72,21 @@ def historical_strategy_regression():
         require(sum(sum(row.values()) for row in report["exit_regime_matrix"].values())==report["closed_trades"],"Regime conservation")
         digest.update(canonical_replay(dict(snapshot=snap,attribution=report)))
         return dict(incremental=incremental,shadow=shadow,reconciled_trades=reconciled,event_seconds=dict(timings),peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,attribution=report,quantity=10,trade_counts=dict(Counter(t["status"] for t in snap["ledger"]["trades"])),sha256=digest.hexdigest(),counts=dict(counts),statistics=stats,elapsed_seconds=time.perf_counter()-start)
+    if single_mode is not None:
+        require(type(single_mode) is bool,'Invalid benchmark mode')
+        result=replay(False,single_mode)
+        require(build_manifest(BOUNDS)==manifest,'Manifest changed')
+        return result
     a=replay(False,True); b=replay(False,False)
     require(a["sha256"]==b["sha256"],"Replay determinism")
     require(a["reconciled_trades"]==b["reconciled_trades"],"Reconciliation parity")
     require(build_manifest(BOUNDS)==manifest,"Manifest changed")
     return dict(status="INCOMPLETE",manifest_id=BASELINE,replays=[a,b],peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         blockers=["Full historical execution and performance verification","Outstanding integration regression tests"],**{k:False for k in LOCKS})
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--mode",required=True,choices=("reference","optimized"))
+    args=parser.parse_args()
+    print(canonical_replay(historical_strategy_regression(single_mode=args.mode=="optimized")).decode())
