@@ -19,8 +19,8 @@ class IncrementalFactorTests(unittest.TestCase):
                 t=self.cal.session_close(s)
                 self.assertEqual(inc.advance(symbol,t),ref.evaluate(symbol,t))
     def test_gap_reset(self):
-        inc=IncrementalFactors(self.c)
         self.c._snapshots["AAPL"]["rows"]=[r for r in self.c._snapshots["AAPL"]["rows"] if r["date"]!="2024-01-10"]
+        inc=IncrementalFactors(self.c)
         inc.advance("AAPL",self.cal.session_close("2024-01-09"))
         self.assertIn("AAPL",inc._states)
         self.assertEqual(inc.advance("AAPL",self.cal.session_close("2024-01-10"))["status"],"unavailable")
