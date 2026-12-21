@@ -8,13 +8,14 @@ from src.services.ati_historical_clock import EventKind
 from src.services.ati_signal_replay import LOCKS
 
 class AtomicSettlement:
-    def __init__(self,context,*,quantity,incremental=False):
+    def __init__(self,context,*,quantity,incremental=False,audit_write_set=False):
         if type(quantity) is not int or not 1<=quantity<=2**53-1: raise ValueError("Invalid quantity")
         self._engine=HistoricalEntryExit(context,resolve_exits=True)
         self._ledger=StrategyTradeLedger(context._bounds,context.manifest_id)
         self._quantity=quantity
         self._failed=False
         self._incremental=incremental
+        self._audit_write_set=audit_write_set
         self._last_write_set=()
 
     def step(self,event,*,symbols=()):
@@ -22,6 +23,9 @@ class AtomicSettlement:
         try:
             # Immutable context and row index are shared, mutable state is staged.
             original=self._engine
+            if self._audit_write_set:
+                before=self._ledger.snapshot()
+                before_accounts={k:(a.cash,a.realized_pnl,a.positions(),a.entries()) for k,a in self._ledger._accounts.items()}
             memo={id(original._rows):original._rows,id(original._calendar):original._calendar,id(original._gate):original._gate}
             # Snapshot context is immutable and contains mapping proxies.
             context=original._gate._c
@@ -68,6 +72,13 @@ class AtomicSettlement:
                 touched.add(trade_id(cid))
                 del engine._open[cid]
                 engine._provisional.pop(cid,None)
+            if self._audit_write_set:
+                if self._ledger.snapshot()!=before or before_accounts!={k:(a.cash,a.realized_pnl,a.positions(),a.entries()) for k,a in self._ledger._accounts.items()}: raise ValueError('Original ledger mutated')
+                old={t['trade_id']:t for t in before['trades']}
+                new={t['trade_id']:t for t in ledger.snapshot()['trades']}
+                after_accounts={k:(a.cash,a.realized_pnl,a.positions(),a.entries()) for k,a in ledger._accounts.items()}
+                changed={k for k in old.keys()|new.keys()|before_accounts.keys()|after_accounts.keys() if old.get(k)!=new.get(k) or before_accounts.get(k)!=after_accounts.get(k)}
+                if changed!=touched: raise ValueError('Write set mismatch')
             self._reconcile(engine,ledger,sorted(touched) if self._incremental else ledger._trades)
             self._last_write_set=tuple(sorted(touched))
             self._engine,self._ledger=engine,ledger
