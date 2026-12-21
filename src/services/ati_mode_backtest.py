@@ -8,8 +8,8 @@ from src.services.ati_point_in_time import timestamp
 from src.services.ati_strategy_engine import STRATEGIES
 
 class ModeBacktest:
-    def __init__(self,context):
-        self._replay=SignalReplay(context)
+    def __init__(self,context,*,decision_context=None):
+        self._replay=SignalReplay(context,decision_context=decision_context)
         self._manifest=context.manifest_id
         self._items={}
         self._active={}
