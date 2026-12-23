@@ -99,6 +99,7 @@ class ExtractFromImageResponse(BaseModel):
 class StockHistoryResponse(BaseModel):
     """股票历史行情响应"""
     data_quality: Optional[dict] = None
+    data_source: Optional[str] = None
     
     stock_code: str = Field(..., description="股票代码")
     stock_name: Optional[str] = Field(None, description="股票名称")

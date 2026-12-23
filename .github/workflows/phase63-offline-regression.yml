@@ -1,0 +1,48 @@
+name: Phase 6.3 Offline Regression
+on:
+  push:
+    branches:
+      - dev/phase6.3-data-quality
+permissions:
+  contents: read
+concurrency:
+  group: phase63-offline-regression
+  cancel-in-progress: false
+jobs:
+  backend-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install existing offline CI dependencies
+        run: uv pip install --system -r .github/requirements-ci.txt
+      - name: Syntax and critical lint
+        if: matrix.shard == 1
+        run: |
+          ./scripts/ci_gate.sh syntax
+          ./scripts/ci_gate.sh flake8
+          ./scripts/ci_gate.sh deterministic
+      - name: Phase 6.3 isolated regression
+        if: matrix.shard == 1
+        run: python -m unittest discover -s tests -p test_phase63_daily_sessions.py -v
+      - name: Permanent ATI unit regression
+        if: matrix.shard == 1
+        run: python -m src.services.ati_acceptance
+      - name: Existing offline backend regression
+        env:
+          PYTEST_SPLITS: '3'
+          PYTEST_GROUP: ${{ matrix.shard }}
+          PYTEST_FIRST_SHARD_OVERHEAD: '33'
+        run: ./scripts/ci_gate.sh offline-tests

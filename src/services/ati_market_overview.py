@@ -68,6 +68,7 @@ def summarize_market(symbol, result, *, now=None):
                 "freshness", "missing_sessions", "adjustment_basis")
     usable = all(checks[k] == "pass" for k in required)
     out = dict(symbol=symbol, ticker=BENCHMARKS[symbol], rows=len(rows),
+               data_source=result.get("data_source"),
                latest_date=quality["latest_date"], quality=quality,
                close=None, change_percent=None, ma20=None, ma50=None, ma200=None,
                status="research_only" if usable else "unavailable",
@@ -89,17 +90,16 @@ def summarize_market(symbol, result, *, now=None):
 def get_market_snapshot(symbol):
     from src.services.stock_service import StockService
     if symbol != "VIX":
-        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365)
+        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365, require_completed_sessions=True)
         return summarize_market(symbol, result)
     from src.services import ati_vix_provider
     try:
-        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365)
+        result = StockService().get_history_data(BENCHMARKS[symbol], period="daily", days=365, require_completed_sessions=True)
         primary = summarize_market(symbol, result)
         reason = "quality_failed"
     except Exception:
         primary = summarize_market(symbol, {})
         reason = "request_or_validation_failed"
-    primary["data_source"] = "yahoo_finance"
     if primary["status"] == "research_only" and primary["rows"] >= 200:
         return primary
     if not ati_vix_provider.enabled():

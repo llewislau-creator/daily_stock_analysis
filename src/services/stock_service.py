@@ -113,7 +113,9 @@ class StockService:
         self,
         stock_code: str,
         period: str = "daily",
-        days: int = 30
+        days: int = 30,
+        *,
+        require_completed_sessions: bool = False,
     ) -> Dict[str, Any]:
         """
         获取股票历史行情
@@ -141,7 +143,19 @@ class StockService:
             from data_provider.base import DataFetcherManager
             
             manager = DataFetcherManager()
-            df, source = manager.get_daily_data(stock_code, days=days)
+            validator = None
+            if require_completed_sessions:
+                from data_provider.us_index_mapping import is_us_index_code, is_us_stock_code
+                from src.services.ati_daily_sessions import CompletedSessionValidator
+                if is_us_index_code(stock_code) or is_us_stock_code(stock_code):
+                    validator = CompletedSessionValidator(stock_code)
+            if validator is not None:
+                df, source = manager.get_daily_data(stock_code, days=days, daily_validator=validator)
+                df = validator.completed_frame(df)
+                logger.info("[ATI daily quality accepted] symbol=%s provider=%s rows=%d latest=%s",
+                            stock_code, source, len(df), df["date"].iloc[-1])
+            else:
+                df, source = manager.get_daily_data(stock_code, days=days)
             
             if df is None or df.empty:
                 logger.warning(f"Failed to get historical data for {stock_code}")
@@ -235,6 +249,7 @@ class StockService:
                 "data": data,
                 "price_adjustment": price_adjustment,
                 "ohlc_synthesized": ohlc_synthesized,
+                "data_source": source,
             }
             
         except ImportError:

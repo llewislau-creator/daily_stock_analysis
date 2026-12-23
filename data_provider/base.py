@@ -2221,6 +2221,29 @@ class DataFetcherManager:
                             days=days,
                         )
                         if df is not None and not df.empty:
+                            if daily_validator is not None:
+                                try:
+                                    daily_validator(df)
+                                except Exception as exc:
+                                    # A valid transport response can be unsuitable for
+                                    # this consumer. Do not penalize provider health.
+                                    _, error_reason = summarize_exception(exc)
+                                    record_provider_run(
+                                        data_type="daily_data",
+                                        provider=fetcher.name,
+                                        operation="get_daily_data",
+                                        success=True,
+                                        latency_ms=int((time.time() - attempt_start) * 1000),
+                                        fallback_to=fallback_to,
+                                        record_count=len(df),
+                                    )
+                                    self._record_daily_source_success(fetcher, market)
+                                    logger.warning(
+                                        "[daily quality rejected] symbol=%s provider=%s reason=%s next_candidate=%s",
+                                        stock_code, fetcher.name, error_reason, fallback_to,
+                                    )
+                                    errors.append(f"[{fetcher.name}] (rejected) {error_reason}")
+                                    break
                             duration_ms = int((time.time() - attempt_start) * 1000)
                             record_provider_run(
                                 data_type="daily_data",

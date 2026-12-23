@@ -492,7 +492,8 @@ def get_stock_quote(stock_code: str) -> StockQuote:
 def get_stock_history(
     stock_code: str,
     period: str = Query("daily", description="K 线周期", pattern="^(daily|weekly|monthly)$"),
-    days: int = Query(30, ge=1, le=365, description="获取天数")
+    days: int = Query(30, ge=1, le=365, description="获取天数"),
+    require_completed_sessions: bool = Query(False, description="Require completed US research sessions"),
 ) -> StockHistoryResponse:
     """
     获取股票历史行情
@@ -514,7 +515,8 @@ def get_stock_history(
         result = service.get_history_data(
             stock_code=stock_code,
             period=period,
-            days=days
+            days=days,
+            **({"require_completed_sessions": True} if require_completed_sessions is True and period == "daily" else {}),
         )
         
         # 转换为响应模型
@@ -539,6 +541,7 @@ def get_stock_history(
             data=data,
             price_adjustment=result.get("price_adjustment"),
             ohlc_synthesized=result.get("ohlc_synthesized"),
+            data_source=result.get("data_source"),
             data_quality=assess_daily_history(result.get("data", []), result.get("price_adjustment"), result.get("ohlc_synthesized")) if period == "daily" and re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", stock_code) else None,
         )
     
@@ -572,11 +575,17 @@ def get_ati_timeframes(
     if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", stock_code):
         raise HTTPException(status_code=422, detail="US-style ticker required")
     try:
-        result = StockService().get_history_data(stock_code=stock_code, period="daily", days=days)
+        result = StockService().get_history_data(stock_code=stock_code, period="daily", days=days,
+                                                 require_completed_sessions=True)
+        if not result.get("data"):
+            return dict(period=period, data=[], price_adjustment=None,
+                        data_quality=assess_daily_history([]), signal_eligible=False,
+                        calendar="XNYS", stock_code=stock_code, stock_name=None,
+                        requested_days=days, data_source=None, status="unavailable")
         output = aggregate_history(result.get("data", []), period,
                                    result.get("price_adjustment"), result.get("ohlc_synthesized"))
         return dict(output, stock_code=stock_code, stock_name=result.get("stock_name"),
-                    requested_days=days)
+                    requested_days=days, data_source=result.get("data_source"))
     except ValueError:
         raise HTTPException(status_code=422, detail="Daily history failed timeframe validation")
     except Exception:
